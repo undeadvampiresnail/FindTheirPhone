@@ -45,7 +45,7 @@ class RingTest {
     fun setUp() {
         shell("cmd notification allow_dnd ${context.packageName}")
         waitFor("Do Not Disturb access") { notifications.isNotificationPolicyAccessGranted }
-        shell("cmd notification set_dnd off")
+        notifications.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
         waitFor("Do Not Disturb off") { notifications.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL }
     }
 
@@ -71,7 +71,8 @@ class RingTest {
 
     @Test
     fun ringsThroughTotalSilence() {
-        shell("cmd notification set_dnd none")
+        // Android 10 has no shell command for this.
+        notifications.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)
         waitFor("total silence") { notifications.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE }
 
         RingService.start(context)
