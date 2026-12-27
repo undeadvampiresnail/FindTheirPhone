@@ -33,5 +33,8 @@ jobs:
             echo "::notice::Not deployed: CLOUDFLARE_API_TOKEN or FCM_SERVICE_ACCOUNT is missing."
             exit 0
           fi
-          npx wrangler deploy
-          printf '%s' "$FCM_SERVICE_ACCOUNT" | npx wrangler secret put FCM_SERVICE_ACCOUNT
+          # Anyone can read this log, and wrangler can print the account's email address.
+          set -o pipefail
+          hide() { sed -uE 's/[^ "]+@[^ "]+/(hidden)/g'; }
+          npx wrangler deploy 2>&1 | hide
+          printf '%s' "$FCM_SERVICE_ACCOUNT" | npx wrangler secret put FCM_SERVICE_ACCOUNT 2>&1 | hide

@@ -30,7 +30,7 @@ A push to `main` that passes the tests becomes a new version: the workflow signs
 
 ## Setup
 
-Two GitHub Actions secrets deploy the server: `CLOUDFLARE_API_TOKEN` (the "Edit Cloudflare Workers" template) and `FCM_SERVICE_ACCOUNT` (the whole JSON key file of a Firebase service account).
+Two GitHub Actions secrets deploy the server: `CLOUDFLARE_API_TOKEN` (it may edit Workers Scripts and read Account Settings) and `FCM_SERVICE_ACCOUNT` (the whole JSON key file of a Firebase service account).
 
 The app reads its server address and Firebase app details from the environment when it is built: `SERVER_URL`, `FCM_PROJECT_ID`, `FCM_APP_ID`, `FCM_API_KEY` and `FCM_SENDER_ID`. A build without them can only ring its own phone.
 
