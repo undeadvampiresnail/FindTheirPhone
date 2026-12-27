@@ -1,0 +1,4 @@
+<resources>
+    <style name="AppTheme" parent="@android:style/Theme.DeviceDefault.DayNight"/>
+    <color name="ring_red">#C62828</color>
+</resources>
