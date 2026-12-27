@@ -1,9 +1,9 @@
 package app.findtheirphone
 
 import android.app.AlarmManager
+import android.app.Application
 import android.app.NotificationManager
 import android.content.Context
-import android.content.Intent
 import android.media.AudioManager
 import android.os.Looper
 import android.view.View
@@ -13,6 +13,7 @@ import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,7 +33,8 @@ class RingLogicTest {
 
     private fun volume() = audio.getStreamVolume(AudioManager.STREAM_ALARM)
     private val loudest = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-    private fun service() = Robolectric.buildService(RingService::class.java, Intent()).create()
+    private fun service(volume: Int = 100, ring: String? = null) =
+        Robolectric.buildService(RingService::class.java, RingService.intent(context, volume, ring)).create()
 
     @Test
     fun ringRaisesTheVolumeAndPutsItBack() {
@@ -54,6 +56,41 @@ class RingLogicTest {
         audio.setStreamVolume(AudioManager.STREAM_ALARM, 2, 0)
         service().startCommand(0, 1).startCommand(0, 2).destroy()
         assertEquals(2, volume())
+    }
+
+    @Test
+    fun ringsAtTheChosenVolume() {
+        audio.setStreamVolume(AudioManager.STREAM_ALARM, loudest, 0)
+        val s = service(volume = 10).startCommand(0, 1)
+        assertEquals(1, volume())
+        s.destroy()
+        assertEquals(loudest, volume())
+    }
+
+    @Test
+    fun volumeStepsAreNeverSilent() {
+        assertEquals(1, SoundOverride.step(1, 7))
+        assertEquals(4, SoundOverride.step(50, 7))
+        assertEquals(7, SoundOverride.step(100, 7))
+        assertEquals(15, SoundOverride.step(100, 15))
+    }
+
+    @Test
+    fun aRingStoppedBeforeItStartedStaysQuiet() {
+        Server.url = "http://127.0.0.1:1"
+        context.getSharedPreferences("link", Context.MODE_PRIVATE).edit().putString("auth", "x").commit()
+        val push = Robolectric.buildService(PushService::class.java).get()
+        push.handle(mapOf("type" to "stop", "ring" to "r1"))
+        push.handle(mapOf("type" to "ring", "ring" to "r1", "volume" to "50"))
+        assertNull(shadowOf(context as Application).nextStartedService)
+        service(ring = "r1").startCommand(0, 1)
+        assertFalse(RingService.ringing)
+
+        push.handle(mapOf("type" to "ring", "ring" to "r2", "volume" to "50", "name" to "A"))
+        val started = shadowOf(context as Application).nextStartedService
+        assertEquals(50, started.getIntExtra("volume", 0))
+        push.handle(mapOf("type" to "ring", "ring" to "r2", "volume" to "50"))
+        assertNull(shadowOf(context as Application).nextStartedService)
     }
 
     @Test
@@ -80,7 +117,7 @@ class RingLogicTest {
     @Test
     fun testAlarmIsSetForTheChosenTime() {
         val before = System.currentTimeMillis()
-        AlarmReceiver.ringIn(context, 10)
+        AlarmReceiver.ringIn(context, 10, 60)
         val next = context.getSystemService(AlarmManager::class.java).nextAlarmClock
         assertTrue(next.triggerTime - before in 10_000..12_000)
     }
@@ -94,7 +131,7 @@ class RingLogicTest {
             if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
         }
         walk(main.window.decorView)
-        assertTrue(words.toString(), "Ring in 10 seconds" in words)
+        assertTrue(words.toString(), "Ring this phone in 10 seconds" in words)
         // With nothing ringing, the Stop screen closes at once.
         assertTrue(Robolectric.buildActivity(RingActivity::class.java).setup().get().isFinishing)
     }

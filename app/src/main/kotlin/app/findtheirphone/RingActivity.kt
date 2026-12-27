@@ -23,7 +23,7 @@ class RingActivity : Activity() {
                 setPadding((32 * dp).toInt(), 0, (32 * dp).toInt(), 0)
                 setBackgroundColor(getColor(R.color.ring_red))
                 addView(TextView(context).apply {
-                    text = "Your phone is being rung"
+                    text = RingService.title()
                     textSize = 28f
                     gravity = Gravity.CENTER
                     setTextColor(0xFFFFFFFF.toInt())
@@ -32,7 +32,7 @@ class RingActivity : Activity() {
                     Button(context).apply {
                         text = "Stop"
                         textSize = 32f
-                        setOnClickListener { RingService.stop(context) }
+                        setOnClickListener { RingService.stop() }
                     },
                     LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (140 * dp).toInt())
                         .apply { topMargin = (48 * dp).toInt() },

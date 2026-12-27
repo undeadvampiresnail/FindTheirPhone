@@ -21,7 +21,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.3'
-      - run: gradle lintRelease testDebugUnitTest assembleRelease -PbuildNumber=${{ github.run_number }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Start the server for the app's tests
+        working-directory: server
+        run: |
+          npm ci
+          nohup node test/local.js > /tmp/server.log 2>&1 &
+          timeout 30 sh -c 'until grep -q Ready /tmp/server.log; do sleep 1; done'
+      - env:
+          TEST_SERVER_URL: http://127.0.0.1:8799
+        run: gradle lintRelease testDebugUnitTest assembleRelease -PbuildNumber=${{ github.run_number }}
 
   # Rings for real on the oldest Android the app supports and on a recent one.
   emulator:

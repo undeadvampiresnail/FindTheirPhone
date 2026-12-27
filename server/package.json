@@ -1,0 +1,13 @@
+{
+  "name": "find-their-phone-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/server.test.js",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "miniflare": "^4.20260730.0",
+    "wrangler": "^4.0.0"
+  }
+}

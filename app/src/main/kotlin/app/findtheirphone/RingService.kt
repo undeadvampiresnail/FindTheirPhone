@@ -25,6 +25,8 @@ class RingService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val sound by lazy { SoundOverride(this) }
     private var player: MediaPlayer? = null
+    private var ringId: String? = null
+    private var volume = 100
     private var focus: AudioFocusRequest? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -32,27 +34,60 @@ class RingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            finish("Stopped")
+            finish("stopped", "Stopped.")
             return START_NOT_STICKY
         }
+        from = intent?.getStringExtra(EXTRA_FROM)
+        ringId = intent?.getStringExtra(EXTRA_RING)
+        volume = intent?.getIntExtra(EXTRA_VOLUME, 100) ?: 100
         // Android ends the app if a service started this way doesn't do this at once.
         startForeground(RING_ID, ringNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-        if (!ringing) ring(intent?.getLongExtra(EXTRA_DUE, 0L) ?: 0L)
+        if (ringId?.let { PushService.wasStopped(this, it) } == true) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (!ringing) {
+            ring(intent?.getLongExtra(EXTRA_DUE, 0L) ?: 0L)
+        } else {
+            // Rung again while ringing, perhaps louder.
+            sound.setVolume(volume)
+        }
+        handler.removeCallbacks(timeUp)
+        handler.postDelayed(timeUp, MAX_RING_MS)
+        report(if (player == null) "failed" else "ringing")
         return START_NOT_STICKY
+    }
+
+    private val timeUp = Runnable { finish("ended", "Nobody stopped it, so it ended after 2 minutes.") }
+
+    /** Tells the phone that sent this ring what happened to it. */
+    private fun report(status: String) {
+        val id = ringId ?: return
+        App.background {
+            try {
+                Server.report(this, id, status)
+            } catch (_: Exception) {
+                // The other phone then shows that it doesn't know.
+            }
+        }
     }
 
     private fun ring(due: Long) {
         ringing = true
+        running = this
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "findphone:ring")
-            .apply { acquire(MAX_RING_MS + 5_000) }
+            .apply {
+                setReferenceCounted(false)
+                acquire(MAX_RING_MS + 5_000)
+            }
 
         val volumeBefore = sound.volume()
         val mutedBefore = sound.alarmsMuted()
         val liftedDnd = sound.liftDoNotDisturb()
-        sound.raiseVolume()
+        sound.setVolume(volume)
         // Leaving Do Not Disturb can reset the volume a moment later, so set it again.
-        handler.postDelayed({ sound.raiseVolume() }, 700)
+        handler.postDelayed({ sound.setVolume(volume) }, 700)
 
         val alarm = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ALARM)
@@ -79,11 +114,13 @@ class RingService : Service() {
                 "Do Not Disturb ${if (!mutedBefore) "wasn't muting alarms" else if (liftedDnd) "was muting alarms and was turned off" else "was muting alarms and couldn't be turned off"}.",
         )
         if (liftedDnd) tellDndOff()
-        handler.postDelayed({ finish("Nobody stopped it, so it ended after 2 minutes") }, MAX_RING_MS)
     }
 
-    private fun finish(how: String) {
-        if (ringing) LastRing.add(this, "$how.")
+    private fun finish(status: String, words: String) {
+        if (ringing) {
+            LastRing.add(this, words)
+            report(status)
+        }
         stopSelf()
     }
 
@@ -93,8 +130,10 @@ class RingService : Service() {
         getSystemService(Vibrator::class.java).cancel()
         focus?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }
         sound.restoreVolume()
-        wakeLock?.let { if (it.isHeld) it.release() }
+        // Keeps the phone awake just long enough to send the last report.
+        wakeLock?.acquire(5_000)
         ringing = false
+        running = null
         onEnd?.invoke()
         super.onDestroy()
     }
@@ -121,7 +160,7 @@ class RingService : Service() {
         )
         return Notification.Builder(this, channel("ring", "Ringing", NotificationManager.IMPORTANCE_HIGH))
             .setSmallIcon(R.drawable.ic_ring)
-            .setContentTitle("Your phone is being rung")
+            .setContentTitle(title())
             .setContentText("Tap Stop to end the alarm.")
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -147,6 +186,9 @@ class RingService : Service() {
         const val MAX_RING_MS = 2 * 60_000L
         private const val ACTION_STOP = "stop"
         private const val EXTRA_DUE = "due"
+        private const val EXTRA_VOLUME = "volume"
+        private const val EXTRA_RING = "ring"
+        private const val EXTRA_FROM = "from"
         private const val RING_ID = 1
         private const val DND_ID = 2
 
@@ -154,15 +196,32 @@ class RingService : Service() {
         var ringing = false
             private set
 
+        /** Who is ringing, or null for a test on this phone. */
+        var from: String? = null
+            private set
+
+        private var running: RingService? = null
+
         /** Called on the main thread when a ring ends, so the Stop screen can close. */
         var onEnd: (() -> Unit)? = null
 
-        fun start(context: Context, due: Long = 0) {
-            context.startForegroundService(Intent(context, RingService::class.java).putExtra(EXTRA_DUE, due))
+        fun title() = from?.let { "$it is ringing your phone" } ?: "Test ring"
+
+        fun intent(context: Context, volume: Int, ring: String? = null, from: String? = null, due: Long = 0): Intent =
+            Intent(context, RingService::class.java)
+                .putExtra(EXTRA_VOLUME, volume)
+                .putExtra(EXTRA_RING, ring)
+                .putExtra(EXTRA_FROM, from)
+                .putExtra(EXTRA_DUE, due)
+
+        /** Call on the main thread. */
+        fun stop() {
+            running?.finish("stopped", "Stopped.")
         }
 
-        fun stop(context: Context) {
-            if (ringing) context.startService(Intent(context, RingService::class.java).setAction(ACTION_STOP))
+        /** Stops the ring only if it is still the one with this id. */
+        fun stop(ring: String?) {
+            if (running?.ringId == ring) stop()
         }
     }
 }

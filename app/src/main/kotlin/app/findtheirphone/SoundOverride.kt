@@ -36,10 +36,13 @@ class SoundOverride(private val context: Context) {
         return true
     }
 
-    /** Saved to disk first, so the old volume survives if the app is killed mid-ring. */
-    fun raiseVolume() {
+    /**
+     * Sets the alarm volume to [percent] of the loudest, and never to silent.
+     * The old volume is saved to disk first, so it survives if the app is killed mid-ring.
+     */
+    fun setVolume(percent: Int) {
         if (!prefs.contains(OLD_VOLUME)) prefs.edit().putInt(OLD_VOLUME, volume()).commit()
-        audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
+        audio.setStreamVolume(AudioManager.STREAM_ALARM, step(percent, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)), 0)
     }
 
     fun restoreVolume() {
@@ -48,7 +51,10 @@ class SoundOverride(private val context: Context) {
         prefs.edit().remove(OLD_VOLUME).apply()
     }
 
-    private companion object {
-        const val OLD_VOLUME = "old_volume"
+    companion object {
+        private const val OLD_VOLUME = "old_volume"
+
+        /** Phones have few volume steps, often 7 or 15. */
+        fun step(percent: Int, loudest: Int) = Math.round(percent / 100f * loudest).coerceIn(1, loudest)
     }
 }

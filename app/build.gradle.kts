@@ -16,6 +16,11 @@ android {
         targetSdk = 34
         versionCode = (project.findProperty("buildNumber") as String?)?.toInt() ?: 1
         versionName = "0.$versionCode"
+        // Where this build finds its server and Firebase project. None of it is secret,
+        // but it isn't in the repo: a build without it can only ring its own phone.
+        for (name in listOf("SERVER_URL", "FCM_PROJECT_ID", "FCM_APP_ID", "FCM_API_KEY", "FCM_SENDER_ID")) {
+            buildConfigField("String", name, "\"${System.getenv(name).orEmpty().trim()}\"")
+        }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     // The signing key is not in this public repo. Without SIGNING_KEY_FILE set,
@@ -34,6 +39,7 @@ android {
     buildTypes {
         release { signingConfig = signingConfigs.findByName("app") }
     }
+    buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -52,6 +58,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("com.google.firebase:firebase-messaging:24.1.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16")
     testImplementation("androidx.test:core:1.6.1")

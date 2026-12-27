@@ -2,15 +2,17 @@
 
 An Android app for two people. One taps Ring and the other's phone sounds an alarm at full volume, even on silent.
 
-**Now:** a test version that only rings the phone it's on. Linking two phones comes next.
+The two phones link with a one-time code; there are no accounts. A ring goes through a small server on Cloudflare Workers, which wakes the other phone with a Firebase push message.
 
 | Path | What it does |
 | --- | --- |
-| `RingService.kt` | Sounds the alarm for up to 2 minutes, then puts the volume back |
-| `SoundOverride.kt` | Alarm volume and Do Not Disturb |
+| `app/` | The Android app |
+| `MainActivity.kt` | Linking, the Ring button, volume and permission checks |
+| `Server.kt`, `PushService.kt` | Talk to the server, and receive rings |
+| `RingService.kt`, `SoundOverride.kt` | Sound the alarm at the chosen volume for up to 2 minutes, then put the volume back |
 | `RingActivity.kt` | The Stop screen, also over the lock screen |
-| `AlarmReceiver.kt` | Test rings set for later on the same phone |
-| `MainActivity.kt` | Permission checks and test buttons |
+| `CheckIn.kt` | Tells the server once a day that this phone is still there |
+| `server/` | The server. `npm test` runs its tests; a push to `main` deploys it |
 
 Things to keep:
 
@@ -20,3 +22,11 @@ Things to keep:
 - Every build people install is signed with the same key, or updates won't install over the old version. The key is kept out of this repo. Pass it with `SIGNING_KEY_FILE` and `SIGNING_KEY_PASSWORD`.
 
 Build: `gradle assembleRelease`. Tests: `gradle testDebugUnitTest`, and `gradle connectedDebugAndroidTest` with an emulator.
+
+## Setup
+
+Two GitHub Actions secrets deploy the server: `CLOUDFLARE_API_TOKEN` (the "Edit Cloudflare Workers" template) and `FCM_SERVICE_ACCOUNT` (the whole JSON key file of a Firebase service account).
+
+The app reads its server address and Firebase app details from the environment when it is built: `SERVER_URL`, `FCM_PROJECT_ID`, `FCM_APP_ID`, `FCM_API_KEY` and `FCM_SENDER_ID`. A build without them can only ring its own phone.
+
+`ServerTest` checks the app against the real server code. Run `node test/local.js` in `server/`, then the unit tests with `TEST_SERVER_URL=http://127.0.0.1:8799`.

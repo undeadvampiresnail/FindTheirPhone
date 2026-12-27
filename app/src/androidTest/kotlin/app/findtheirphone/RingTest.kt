@@ -38,6 +38,8 @@ class RingTest {
     private fun alarmPlaying() =
         audio.activePlaybackConfigurations.any { it.audioAttributes.usage == AudioAttributes.USAGE_ALARM }
 
+    private fun ring(volume: Int) = context.startForegroundService(RingService.intent(context, volume))
+
     private fun volume() = audio.getStreamVolume(AudioManager.STREAM_ALARM)
     private val loudest = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)
 
@@ -51,7 +53,7 @@ class RingTest {
 
     @After
     fun tearDown() {
-        RingService.stop(context)
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { RingService.stop() }
         waitFor("the ring to end") { !RingService.ringing }
     }
 
@@ -61,12 +63,21 @@ class RingTest {
         val before = volume()
         assertTrue(before < loudest)
 
-        RingService.start(context)
+        ring(100)
         waitFor("the alarm to play at full volume") { alarmPlaying() && volume() == loudest }
 
-        RingService.stop(context)
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { RingService.stop() }
         waitFor("the alarm to stop") { !RingService.ringing && !alarmPlaying() }
         assertEquals(before, volume())
+    }
+
+    @Test
+    fun ringsAtTheChosenVolume() {
+        audio.setStreamVolume(AudioManager.STREAM_ALARM, loudest, 0)
+        ring(30)
+        waitFor("a quieter alarm") { alarmPlaying() && volume() == SoundOverride.step(30, loudest) }
+        SystemClock.sleep(1000)
+        assertEquals(SoundOverride.step(30, loudest), volume())
     }
 
     @Test
@@ -75,7 +86,7 @@ class RingTest {
         notifications.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)
         waitFor("total silence") { notifications.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE }
 
-        RingService.start(context)
+        ring(100)
         waitFor("the alarm to play") { alarmPlaying() && volume() == loudest }
         assertEquals(NotificationManager.INTERRUPTION_FILTER_ALL, notifications.currentInterruptionFilter)
     }
@@ -83,7 +94,7 @@ class RingTest {
     @Test
     fun aSetAlarmRingsWithTheScreenOff() {
         shell("input keyevent KEYCODE_SLEEP")
-        AlarmReceiver.ringIn(context, 8)
+        AlarmReceiver.ringIn(context, 8, 100)
         waitFor("the set alarm to ring", 30) { alarmPlaying() && volume() == loudest }
     }
 }
