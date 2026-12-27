@@ -38,6 +38,10 @@ class MainActivity : Activity() {
     private var busy = false
     private var visible = false
     private var ringUntil = 0L
+    private var update: Update? = null
+    private var checking = false
+    private var askedToUpdate = false
+    private var inSettings = false
     private var partnerBeforeCode: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,21 +59,33 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         visible = true
+        inSettings = false
+        onScreen = this
         state = Server.known(this)
         draw()
         refresh()
+        checkForUpdate()
     }
 
     override fun onPause() {
         visible = false
+        onScreen = null
         handler.removeCallbacksAndMessages(null)
         super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Leaving the app is the quiet moment to replace it.
+        val ready = update ?: return
+        if (Updater.canBeSilent && !settings.getBoolean("ask_to_update", false) && !isChangingConfigurations && !inSettings) install(ready)
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) = draw()
 
     private fun draw() {
         page.removeAllViews()
+        update?.let { drawUpdate(it) }
         when {
             !App.connected -> text("This build isn't connected to a server, so it can only ring this phone.")
             state.partner != null && Server.linked(this) && code == null -> drawRing(state.partner!!)
@@ -78,6 +94,46 @@ class MainActivity : Activity() {
         drawSetup()
         drawTest()
         if (state.partner != null && Server.linked(this) && code == null) drawManage(state.partner!!)
+    }
+
+    // Updating
+
+    private fun checkForUpdate() {
+        if (checking || update != null || !Updater.allowed(this)) return offerUpdate()
+        checking = true
+        App.background {
+            val found = runCatching { Updater.download(this) }.getOrNull()
+            App.onMain {
+                checking = false
+                update = found
+                if (visible && found != null) {
+                    draw()
+                    offerUpdate()
+                }
+            }
+        }
+    }
+
+    /** Where Android insists on asking, asks once each time the app is opened. */
+    private fun offerUpdate() {
+        val ready = update ?: return
+        if (askedToUpdate || (Updater.canBeSilent && !settings.getBoolean("ask_to_update", false))) return
+        askedToUpdate = true
+        settings.edit().remove("ask_to_update").apply()
+        install(ready)
+    }
+
+    /** Never during a ring or while linking: Android closes the app to replace it. */
+    private fun install(ready: Update) {
+        if (RingService.ringing || code != null || busy || System.currentTimeMillis() < ringUntil) return
+        App.background { runCatching { Updater.install(applicationContext, ready) } }
+    }
+
+    private fun drawUpdate(ready: Update) {
+        text("Version 0.${ready.build} is ready", 18f)
+        if (ready.notes.isNotEmpty()) text(ready.notes)
+        if (Updater.canBeSilent) text("It installs by itself when you leave the app.")
+        button("Update now") { install(ready) }
     }
 
     // Ringing the other phone
@@ -285,8 +341,11 @@ class MainActivity : Activity() {
                 open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, app))
             }
         }
+        need("Install its own updates", Updater.allowed(this)) {
+            open(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, app))
+        }
         val ready = page.childCount == before
-        page.addView(label(if (ready) "This phone is ready to be rung" else "This phone isn't ready to be rung yet", 20f), before, spaced())
+        page.addView(label(if (ready) "This phone is all set" else "Finish setting up this phone", 20f), before, spaced())
         if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
             text("On a Samsung, also open Settings, search for \"sleeping apps\", and make sure this app isn't on that list.")
         }
@@ -305,6 +364,7 @@ class MainActivity : Activity() {
         }
         if (RingService.ringing) button("Stop this phone's ring") { RingService.stop() }
         LastRing.read(this)?.let { text("Last ring here: $it") }
+        text("Version ${BuildConfig.VERSION_NAME}", 14f)
     }
 
     private fun firstTime(what: String): Boolean {
@@ -316,6 +376,7 @@ class MainActivity : Activity() {
     private fun open(intent: Intent) {
         try {
             startActivity(intent)
+            inSettings = true
         } catch (_: Exception) {
             toast("This phone has no such screen. Look for this app in Settings.")
         }
@@ -357,4 +418,10 @@ class MainActivity : Activity() {
             .apply { topMargin = dp(10) }
 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
+
+    companion object {
+        /** The app's screen while it is showing, or null. */
+        var onScreen: MainActivity? = null
+            private set
+    }
 }

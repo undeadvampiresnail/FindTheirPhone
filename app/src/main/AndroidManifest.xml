@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
 
     <application
         android:name=".App"
@@ -50,6 +52,9 @@
             android:name=".CheckIn"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <receiver
+            android:name=".UpdateResult"
+            android:exported="false"/>
         <receiver
             android:name=".AlarmReceiver"
             android:exported="false"/>

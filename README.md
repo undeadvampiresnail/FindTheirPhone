@@ -11,6 +11,7 @@ The two phones link with a one-time code; there are no accounts. A ring goes thr
 | `Server.kt`, `PushService.kt` | Talk to the server, and receive rings |
 | `RingService.kt`, `SoundOverride.kt` | Sound the alarm at the chosen volume for up to 2 minutes, then put the volume back |
 | `RingActivity.kt` | The Stop screen, also over the lock screen |
+| `Updater.kt` | Looks for a newer version when the app opens, and installs it |
 | `CheckIn.kt` | Tells the server once a day that this phone is still there |
 | `server/` | The server. `npm test` runs its tests; a push to `main` deploys it |
 
@@ -23,10 +24,16 @@ Things to keep:
 
 Build: `gradle assembleRelease`. Tests: `gradle testDebugUnitTest`, and `gradle connectedDebugAndroidTest` with an emulator.
 
+## Updates
+
+A push to `main` that passes the tests becomes a new version: the workflow signs it and puts it in a GitHub release with `latest.json`. The first line of the commit message is the note people see. The app looks for a newer release each time it opens, checks the download and installs it. Put `[skip ci]` in the commit message to push without a new version.
+
 ## Setup
 
 Two GitHub Actions secrets deploy the server: `CLOUDFLARE_API_TOKEN` (the "Edit Cloudflare Workers" template) and `FCM_SERVICE_ACCOUNT` (the whole JSON key file of a Firebase service account).
 
-The app reads its server address and Firebase app details from the environment when it is built: `SERVER_URL`, `FCM_PROJECT_ID`, `FCM_APP_ID`, `FCM_API_KEY` and `FCM_SENDER_ID`. A build without them can only ring its own phone.
+The app reads its server address and Firebase app details from the environment when it is built: `SERVER_URL`, `FCM_PROJECT_ID`, `FCM_APP_ID`, `FCM_API_KEY` and `FCM_SENDER_ID`. A build without them can only ring its own phone. GitHub builds read them from Actions variables with the same names.
+
+Releases also need the secrets `SIGNING_KEY` (the key file in base64) and `SIGNING_KEY_PASSWORD`. Nothing is released until the key and the server details are set.
 
 `ServerTest` checks the app against the real server code. Run `node test/local.js` in `server/`, then the unit tests with `TEST_SERVER_URL=http://127.0.0.1:8799`.

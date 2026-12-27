@@ -61,3 +61,54 @@ jobs:
           arch: x86_64
           target: google_apis
           script: gradle connectedDebugAndroidTest
+
+  # Every push to main becomes the version the phones update to.
+  release:
+    needs: [apk, emulator]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD: ${{ github.run_number }}
+      SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+      SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+      SERVER_URL: ${{ vars.SERVER_URL }}
+      FCM_PROJECT_ID: ${{ vars.FCM_PROJECT_ID }}
+      FCM_APP_ID: ${{ vars.FCM_APP_ID }}
+      FCM_API_KEY: ${{ vars.FCM_API_KEY }}
+      FCM_SENDER_ID: ${{ vars.FCM_SENDER_ID }}
+      NOTES: ${{ github.event.head_commit.message }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the key and server details are set
+        id: ready
+        run: |
+          if [ -n "$SIGNING_KEY" ] && [ -n "$SERVER_URL" ] && [ -n "$FCM_APP_ID" ]; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not released: the signing key or server details are missing."
+          fi
+      - uses: actions/setup-java@v4
+        if: steps.ready.outputs.yes
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.ready.outputs.yes
+        with:
+          gradle-version: '8.14.3'
+      - name: Build and release
+        if: steps.ready.outputs.yes
+        run: |
+          set -euo pipefail
+          export SIGNING_KEY_FILE="$RUNNER_TEMP/key.jks"
+          printf '%s' "$SIGNING_KEY" | base64 -d > "$SIGNING_KEY_FILE"
+          gradle assembleRelease "-PbuildNumber=$BUILD"
+          rm "$SIGNING_KEY_FILE"
+          cp app/build/outputs/apk/release/app-release.apk FindPartnersPhone.apk
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify FindPartnersPhone.apk
+          jq -n --argjson build "$BUILD" --arg notes "$(head -n1 <<< "$NOTES")" \
+            --arg sha256 "$(sha256sum FindPartnersPhone.apk | cut -d' ' -f1)" '$ARGS.named' > latest.json
+          gh release create "v0.$BUILD" FindPartnersPhone.apk latest.json --title "Version 0.$BUILD" --notes "$(jq -r .notes latest.json)"
