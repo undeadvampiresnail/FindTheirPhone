@@ -72,20 +72,16 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       BUILD: ${{ github.run_number }}
-      SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-      SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+      SIGNING: ${{ secrets.SIGNING }}
+      GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES }}
       SERVER_URL: ${{ vars.SERVER_URL }}
-      FCM_PROJECT_ID: ${{ vars.FCM_PROJECT_ID }}
-      FCM_APP_ID: ${{ vars.FCM_APP_ID }}
-      FCM_API_KEY: ${{ vars.FCM_API_KEY }}
-      FCM_SENDER_ID: ${{ vars.FCM_SENDER_ID }}
       NOTES: ${{ github.event.head_commit.message }}
     steps:
       - uses: actions/checkout@v4
       - name: Check that the key and server details are set
         id: ready
         run: |
-          if [ -n "$SIGNING_KEY" ] && [ -n "$SERVER_URL" ] && [ -n "$FCM_APP_ID" ]; then
+          if [ -n "$SIGNING" ] && [ -n "$SERVER_URL" ] && [ -n "$GOOGLE_SERVICES" ]; then
             echo "yes=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::Not released: the signing key or server details are missing."
@@ -104,7 +100,18 @@ jobs:
         run: |
           set -euo pipefail
           export SIGNING_KEY_FILE="$RUNNER_TEMP/key.jks"
-          printf '%s' "$SIGNING_KEY" | base64 -d > "$SIGNING_KEY_FILE"
+          SIGNING_KEY_PASSWORD="$(head -n1 <<< "$SIGNING" | tr -d '\r')"
+          echo "::add-mask::$SIGNING_KEY_PASSWORD"
+          export SIGNING_KEY_PASSWORD
+          tail -n +2 <<< "$SIGNING" | base64 -di > "$SIGNING_KEY_FILE"
+          config() { jq -er "$1" <<< "$GOOGLE_SERVICES"; }
+          client='.client[] | select(.client_info.android_client_info.package_name == "app.findtheirphone")'
+          FCM_PROJECT_ID="$(config .project_info.project_id)"
+          FCM_SENDER_ID="$(config .project_info.project_number)"
+          FCM_APP_ID="$(config "$client | .client_info.mobilesdk_app_id")"
+          FCM_API_KEY="$(config "$client | .api_key[0].current_key")"
+          echo "::add-mask::$FCM_API_KEY"
+          export FCM_PROJECT_ID FCM_SENDER_ID FCM_APP_ID FCM_API_KEY
           gradle assembleRelease "-PbuildNumber=$BUILD"
           rm "$SIGNING_KEY_FILE"
           cp app/build/outputs/apk/release/app-release.apk FindPartnersPhone.apk

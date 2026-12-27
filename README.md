@@ -32,8 +32,8 @@ A push to `main` that passes the tests becomes a new version: the workflow signs
 
 Two GitHub Actions secrets deploy the server: `CLOUDFLARE_API_TOKEN` (the "Edit Cloudflare Workers" template) and `FCM_SERVICE_ACCOUNT` (the whole JSON key file of a Firebase service account).
 
-The app reads its server address and Firebase app details from the environment when it is built: `SERVER_URL`, `FCM_PROJECT_ID`, `FCM_APP_ID`, `FCM_API_KEY` and `FCM_SENDER_ID`. A build without them can only ring its own phone. GitHub builds read them from Actions variables with the same names.
+The app reads its server address and Firebase app details from the environment when it is built: `SERVER_URL`, `FCM_PROJECT_ID`, `FCM_APP_ID`, `FCM_API_KEY` and `FCM_SENDER_ID`. A build without them can only ring its own phone.
 
-Releases also need the secrets `SIGNING_KEY` (the key file in base64) and `SIGNING_KEY_PASSWORD`. Nothing is released until the key and the server details are set.
+Releases take them from the secret `GOOGLE_SERVICES` (the whole `google-services.json`) and the Actions variable `SERVER_URL`. They also need the secret `SIGNING`: the key's password on the first line, then the key file in base64. Nothing is released until all three are set.
 
 `ServerTest` checks the app against the real server code. Run `node test/local.js` in `server/`, then the unit tests with `TEST_SERVER_URL=http://127.0.0.1:8799`.
