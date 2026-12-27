@@ -18,6 +18,7 @@ jobs:
       run:
         working-directory: server
     env:
+      SERVER_URL: ${{ vars.SERVER_URL }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
     steps:
@@ -38,3 +39,6 @@ jobs:
           hide() { sed -uE 's/[^ "]+@[^ "]+/(hidden)/g'; }
           npx wrangler deploy 2>&1 | hide
           printf '%s' "$FCM_SERVICE_ACCOUNT" | npx wrangler secret put FCM_SERVICE_ACCOUNT 2>&1 | hide
+      - name: Check the running server
+        if: env.SERVER_URL && env.CLOUDFLARE_API_TOKEN && env.FCM_SERVICE_ACCOUNT
+        run: node check.js
