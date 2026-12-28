@@ -156,20 +156,19 @@ class MainActivity : Activity() {
         showStatus()
     }
 
-    private fun volume() = settings.getInt("ring_volume", 20)
+    private fun volume() = settings.getInt("chosen_volume", DEFAULT_VOLUME)
 
     private fun drawVolume() {
         val label = text("Volume: ${volume()}%", 18f)
         add(SeekBar(this).apply {
-            min = 1
-            max = 10
-            progress = volume() / 10
+            max = VOLUMES.lastIndex
+            progress = VOLUMES.indexOfLast { it <= volume() }
             contentDescription = "Volume"
             setPadding(paddingLeft, dp(12), paddingRight, dp(12))
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar, value: Int, byPerson: Boolean) {
-                    settings.edit().putInt("ring_volume", value * 10).apply()
-                    label.text = "Volume: ${value * 10}%"
+                    settings.edit().putInt("chosen_volume", VOLUMES[value]).apply()
+                    label.text = "Volume: ${VOLUMES[value]}%"
                 }
 
                 override fun onStartTrackingTouch(bar: SeekBar) = Unit
@@ -420,6 +419,11 @@ class MainActivity : Activity() {
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val DEFAULT_VOLUME = 5
+
+        /** Finer at the quiet end, where a small change is easy to hear. */
+        private val VOLUMES = listOf(1, 2, 3, 5, 7, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100)
+
         /** The app's screen while it is showing, or null. */
         var onScreen: MainActivity? = null
             private set

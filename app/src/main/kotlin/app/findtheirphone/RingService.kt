@@ -27,6 +27,7 @@ class RingService : Service() {
     private var player: MediaPlayer? = null
     private var ringId: String? = null
     private var volume = 100
+    private var fade = 1f
     private var focus: AudioFocusRequest? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -50,7 +51,7 @@ class RingService : Service() {
             ring(intent?.getLongExtra(EXTRA_DUE, 0L) ?: 0L)
         } else {
             // Rung again while ringing, perhaps louder.
-            sound.setVolume(volume)
+            applyVolume()
         }
         handler.removeCallbacks(timeUp)
         handler.postDelayed(timeUp, MAX_RING_MS)
@@ -85,6 +86,7 @@ class RingService : Service() {
         val volumeBefore = sound.volume()
         val mutedBefore = sound.alarmsMuted()
         val liftedDnd = sound.liftDoNotDisturb()
+        fade = FADE_FROM
         sound.setVolume(volume)
         // Leaving Do Not Disturb can reset the volume a moment later, so set it again.
         handler.postDelayed({ sound.setVolume(volume) }, 700)
@@ -98,13 +100,15 @@ class RingService : Service() {
             .setAudioAttributes(alarm)
             .build()
             .also { audio.requestAudioFocus(it) }
-        player = MediaPlayer.create(this, R.raw.siren, alarm, audio.generateAudioSessionId())?.apply {
+        player = MediaPlayer.create(this, R.raw.chime, alarm, audio.generateAudioSessionId())?.apply {
             isLooping = true
-            start()
         }
+        applyVolume()
+        player?.start()
+        handler.postDelayed(fadeIn, FADE_STEP_MS)
         @Suppress("DEPRECATION")
         getSystemService(Vibrator::class.java)
-            .vibrate(VibrationEffect.createWaveform(longArrayOf(0, 700, 300), 0), alarm)
+            .vibrate(VibrationEffect.createWaveform(longArrayOf(0, 250, 250, 250, 1650), 0), alarm)
 
         val late = if (due > 0) ", ${(System.currentTimeMillis() - due) / 100 / 10.0} s after the set time" else ""
         LastRing.save(
@@ -114,6 +118,23 @@ class RingService : Service() {
                 "Do Not Disturb ${if (!mutedBefore) "wasn't muting alarms" else if (liftedDnd) "was muting alarms and was turned off" else "was muting alarms and couldn't be turned off"}.",
         )
         if (liftedDnd) tellDndOff()
+    }
+
+    /** The phone's own volume steps are coarse, so the player makes the quiet end finer. */
+    private fun applyVolume() {
+        sound.setVolume(volume)
+        val gain = sound.gain(volume) * fade
+        player?.setVolume(gain, gain)
+    }
+
+    /** Starts softly and reaches the chosen volume after a few seconds. */
+    private val fadeIn = object : Runnable {
+        override fun run() {
+            fade = (fade + (1 - FADE_FROM) * FADE_STEP_MS / FADE_MS).coerceAtMost(1f)
+            val gain = sound.gain(volume) * fade
+            player?.setVolume(gain, gain)
+            if (fade < 1f) handler.postDelayed(this, FADE_STEP_MS)
+        }
     }
 
     private fun finish(status: String, words: String) {
@@ -184,6 +205,9 @@ class RingService : Service() {
 
     companion object {
         const val MAX_RING_MS = 2 * 60_000L
+        private const val FADE_FROM = 0.2f
+        private const val FADE_MS = 6_000L
+        private const val FADE_STEP_MS = 200L
         private const val ACTION_STOP = "stop"
         private const val EXTRA_DUE = "due"
         private const val EXTRA_VOLUME = "volume"

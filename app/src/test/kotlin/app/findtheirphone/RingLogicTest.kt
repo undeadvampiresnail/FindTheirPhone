@@ -76,6 +76,14 @@ class RingLogicTest {
     }
 
     @Test
+    fun belowTheFirstStepItKeepsGettingQuieter() {
+        assertEquals(1f, SoundOverride.gain(100, 7), 0f)
+        assertEquals(1f, SoundOverride.gain(20, 7), 0f)
+        assertEquals(0.35f, SoundOverride.gain(5, 7), 0.001f)
+        assertEquals(0.07f, SoundOverride.gain(1, 7), 0.001f)
+    }
+
+    @Test
     fun aRingStoppedBeforeItStartedStaysQuiet() {
         Server.url = "http://127.0.0.1:1"
         context.getSharedPreferences("link", Context.MODE_PRIVATE).edit().putString("auth", "x").commit()

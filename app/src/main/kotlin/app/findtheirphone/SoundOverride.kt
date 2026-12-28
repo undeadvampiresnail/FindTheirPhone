@@ -45,6 +45,9 @@ class SoundOverride(private val context: Context) {
         audio.setStreamVolume(AudioManager.STREAM_ALARM, step(percent, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM)), 0)
     }
 
+    /** How much quieter than its volume step the sound must play, for a [percent] below the first step. */
+    fun gain(percent: Int) = gain(percent, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM))
+
     fun restoreVolume() {
         if (!prefs.contains(OLD_VOLUME)) return
         audio.setStreamVolume(AudioManager.STREAM_ALARM, prefs.getInt(OLD_VOLUME, 0), 0)
@@ -56,5 +59,7 @@ class SoundOverride(private val context: Context) {
 
         /** Phones have few volume steps, often 7 or 15. */
         fun step(percent: Int, loudest: Int) = Math.round(percent / 100f * loudest).coerceIn(1, loudest)
+
+        fun gain(percent: Int, loudest: Int) = (percent / 100f * loudest).coerceAtMost(1f)
     }
 }
