@@ -10,6 +10,7 @@ The two phones link with a one-time code; there are no accounts. A ring goes thr
 | `MainActivity.kt` | Linking, the Ring button, volume and permission checks |
 | `Server.kt`, `PushService.kt` | Talk to the server, and receive rings |
 | `RingService.kt`, `SoundOverride.kt` | Sound the alarm at the chosen volume for up to 2 minutes, then put the volume back |
+| `RingSound.kt` | The chime, or a sound file picked on that phone. A picked file stays on the phone |
 | `RingActivity.kt` | The Stop screen, also over the lock screen |
 | `Updater.kt` | Looks for a newer version when the app opens, and installs it |
 | `CheckIn.kt` | Tells the server once a day that this phone is still there |

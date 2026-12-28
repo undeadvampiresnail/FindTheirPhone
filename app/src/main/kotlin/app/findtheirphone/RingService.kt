@@ -100,7 +100,7 @@ class RingService : Service() {
             .setAudioAttributes(alarm)
             .build()
             .also { audio.requestAudioFocus(it) }
-        player = MediaPlayer.create(this, R.raw.chime, alarm, audio.generateAudioSessionId())?.apply {
+        player = RingSound.player(this)?.apply {
             isLooping = true
         }
         applyVolume()

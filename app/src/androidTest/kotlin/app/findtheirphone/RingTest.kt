@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -14,6 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class RingTest {
@@ -78,6 +80,23 @@ class RingTest {
         waitFor("a quieter alarm") { alarmPlaying() && volume() == SoundOverride.step(30, loudest) }
         SystemClock.sleep(1000)
         assertEquals(SoundOverride.step(30, loudest), volume())
+    }
+
+    @Test
+    fun playsAPickedSoundAndRefusesAFileThatIsNotOne() {
+        val picked = File(context.cacheDir, "mine.wav")
+        context.resources.openRawResource(R.raw.chime).use { from -> picked.outputStream().use { from.copyTo(it) } }
+        val broken = File(context.cacheDir, "broken.mp3").apply { writeText("not a sound") }
+        try {
+            RingSound.pick(context, Uri.fromFile(picked))
+            assertTrue(RingSound.name(context) != null)
+            assertTrue(runCatching { RingSound.pick(context, Uri.fromFile(broken)) }.isFailure)
+            ring(30)
+            waitFor("the picked sound to play") { alarmPlaying() }
+        } finally {
+            RingSound.useChime(context)
+        }
+        assertEquals(null, RingSound.name(context))
     }
 
     @Test

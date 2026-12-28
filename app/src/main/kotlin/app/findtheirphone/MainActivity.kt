@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -92,6 +93,7 @@ class MainActivity : Activity() {
             else -> drawLink()
         }
         drawSetup()
+        drawSound()
         drawTest()
         if (state.partner != null && Server.linked(this) && code == null) drawManage(state.partner!!)
     }
@@ -350,6 +352,40 @@ class MainActivity : Activity() {
         }
     }
 
+    // The sound
+
+    private fun drawSound() {
+        val picked = RingSound.name(this)
+        text("Ring sound", 20f)
+        text("When this phone is rung, it plays ${picked ?: "the chime"}.")
+        button("Choose a sound file") {
+            val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*")
+            try {
+                startActivityForResult(pick, PICK_SOUND)
+                inSettings = true
+            } catch (_: ActivityNotFoundException) {
+                toast("This phone has no app for choosing files.")
+            }
+        }
+        if (picked != null) button("Use the chime") {
+            RingSound.useChime(this)
+            draw()
+        }
+    }
+
+    @Deprecated("Replaced by a library this app doesn't use")
+    override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        val sound = data?.data
+        if (request != PICK_SOUND || result != RESULT_OK || sound == null) return
+        App.background {
+            val saved = runCatching { RingSound.pick(this, sound) }
+            App.onMain {
+                toast(if (saved.isSuccess) "Saved. Test it below." else "That file didn't work. Pick a sound file under 20 MB.")
+                if (visible) draw()
+            }
+        }
+    }
+
     private fun drawTest() {
         text("Test this phone", 20f)
         if (state.partner == null || code != null) drawVolume()
@@ -420,6 +456,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val DEFAULT_VOLUME = 5
+        private const val PICK_SOUND = 7
 
         /** Finer at the quiet end, where a small change is easy to hear. */
         private val VOLUMES = listOf(1, 2, 3, 5, 7, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100)
