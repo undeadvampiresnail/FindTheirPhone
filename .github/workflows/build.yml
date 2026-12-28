@@ -65,7 +65,7 @@ jobs:
   # Every push to main becomes the version the phones update to.
   release:
     needs: [apk, emulator]
-    if: github.event_name == 'push'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -75,7 +75,6 @@ jobs:
       SIGNING: ${{ secrets.SIGNING }}
       GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES }}
       SERVER_URL: ${{ vars.SERVER_URL }}
-      NOTES: ${{ github.event.head_commit.message }}
     steps:
       - uses: actions/checkout@v4
       - name: Check that the key and server details are set
@@ -115,7 +114,9 @@ jobs:
           gradle assembleRelease "-PbuildNumber=$BUILD"
           rm "$SIGNING_KEY_FILE"
           cp app/build/outputs/apk/release/app-release.apk FindPartnersPhone.apk
-          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify FindPartnersPhone.apk
-          jq -n --argjson build "$BUILD" --arg notes "$(head -n1 <<< "$NOTES")" \
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs FindPartnersPhone.apk | tee certs.txt
+          # A different key would stop the update from installing over the version on the phones.
+          grep -qi 22c2b8bef7a405127011bfb90b2482d6d433591108e627404c08641b33c4986d certs.txt
+          jq -n --argjson build "$BUILD" --arg notes "$(git log -1 --format=%s | sed 's/ *\[skip ci\]//')" \
             --arg sha256 "$(sha256sum FindPartnersPhone.apk | cut -d' ' -f1)" '$ARGS.named' > latest.json
           gh release create "v0.$BUILD" FindPartnersPhone.apk latest.json --title "Version 0.$BUILD" --notes "$(jq -r .notes latest.json)"
