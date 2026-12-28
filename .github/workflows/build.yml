@@ -62,40 +62,56 @@ jobs:
           target: google_apis
           script: gradle connectedDebugAndroidTest
 
+  # Finds a missing or mistyped secret in a minute, before the long tests are done.
+  ready:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.check.outputs.release }}
+    env:
+      SIGNING: ${{ secrets.SIGNING || secrets.FINDPHONE }}
+      GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES }}
+      SERVER_URL: ${{ vars.SERVER_URL }}
+    steps:
+      - name: Check that the key and server details are set
+        id: check
+        run: |
+          if [ -z "$SIGNING" ] || [ -z "$SERVER_URL" ] || [ -z "$GOOGLE_SERVICES" ]; then
+            echo "::notice::Not released: the signing key or server details are missing."
+            exit 0
+          fi
+          jq -e '.client[0].api_key[0].current_key | length > 0' <<< "$GOOGLE_SERVICES" > /dev/null || { echo "::error::GOOGLE_SERVICES is not the whole google-services.json."; exit 1; }
+          tail -n +2 <<< "$SIGNING" | base64 -di > "$RUNNER_TEMP/key.jks"
+          export PASSWORD="$(head -n1 <<< "$SIGNING" | tr -d '\r')"
+          keytool -list -keystore "$RUNNER_TEMP/key.jks" -storepass:env PASSWORD > /dev/null 2>&1 || {
+            echo "::error::The signing secret does not open: it has $(grep -c . <<< "$SIGNING") lines and ${#SIGNING} characters."
+            exit 1
+          }
+          echo "release=true" >> "$GITHUB_OUTPUT"
+
   # Every push to main becomes the version the phones update to.
   release:
-    needs: [apk, emulator]
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [ready, apk, emulator]
+    if: needs.ready.outputs.release
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       BUILD: ${{ github.run_number }}
-      SIGNING: ${{ secrets.SIGNING }}
+      SIGNING: ${{ secrets.SIGNING || secrets.FINDPHONE }}
       GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES }}
       SERVER_URL: ${{ vars.SERVER_URL }}
     steps:
       - uses: actions/checkout@v4
-      - name: Check that the key and server details are set
-        id: ready
-        run: |
-          if [ -n "$SIGNING" ] && [ -n "$SERVER_URL" ] && [ -n "$GOOGLE_SERVICES" ]; then
-            echo "yes=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::Not released: the signing key or server details are missing."
-          fi
       - uses: actions/setup-java@v4
-        if: steps.ready.outputs.yes
         with:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-        if: steps.ready.outputs.yes
         with:
           gradle-version: '8.14.3'
       - name: Build and release
-        if: steps.ready.outputs.yes
         run: |
           set -euo pipefail
           export SIGNING_KEY_FILE="$RUNNER_TEMP/key.jks"
