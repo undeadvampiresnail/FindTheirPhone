@@ -70,6 +70,7 @@ jobs:
       release: ${{ steps.check.outputs.release }}
     env:
       SIGNING: ${{ secrets.SIGNING || secrets.FINDPHONE }}
+      SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
       GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES }}
       SERVER_URL: ${{ vars.SERVER_URL }}
     steps:
@@ -81,10 +82,10 @@ jobs:
             exit 0
           fi
           jq -e '.client[0].api_key[0].current_key | length > 0' <<< "$GOOGLE_SERVICES" > /dev/null || { echo "::error::GOOGLE_SERVICES is not the whole google-services.json."; exit 1; }
-          tail -n +2 <<< "$SIGNING" | base64 -di > "$RUNNER_TEMP/key.jks"
-          export PASSWORD="$(head -n1 <<< "$SIGNING" | tr -d '\r')"
+          grep . <<< "$SIGNING" | tail -n1 | base64 -di > "$RUNNER_TEMP/key.jks"
+          export PASSWORD="$(head -n1 <<< "${SIGNING_PASSWORD:-$SIGNING}" | tr -d '\r')"
           keytool -list -keystore "$RUNNER_TEMP/key.jks" -storepass:env PASSWORD > /dev/null 2>&1 || {
-            echo "::error::The signing secret does not open: it has $(grep -c . <<< "$SIGNING") lines and ${#SIGNING} characters."
+            echo "::error::The signing key does not open. SIGNING has ${#SIGNING} characters and SIGNING_PASSWORD has ${#SIGNING_PASSWORD}."
             exit 1
           }
           echo "release=true" >> "$GITHUB_OUTPUT"
@@ -100,6 +101,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       BUILD: ${{ github.run_number }}
       SIGNING: ${{ secrets.SIGNING || secrets.FINDPHONE }}
+      SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
       GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES }}
       SERVER_URL: ${{ vars.SERVER_URL }}
     steps:
@@ -115,10 +117,10 @@ jobs:
         run: |
           set -euo pipefail
           export SIGNING_KEY_FILE="$RUNNER_TEMP/key.jks"
-          SIGNING_KEY_PASSWORD="$(head -n1 <<< "$SIGNING" | tr -d '\r')"
+          SIGNING_KEY_PASSWORD="$(head -n1 <<< "${SIGNING_PASSWORD:-$SIGNING}" | tr -d '\r')"
           echo "::add-mask::$SIGNING_KEY_PASSWORD"
           export SIGNING_KEY_PASSWORD
-          tail -n +2 <<< "$SIGNING" | base64 -di > "$SIGNING_KEY_FILE"
+          grep . <<< "$SIGNING" | tail -n1 | base64 -di > "$SIGNING_KEY_FILE"
           config() { jq -er "$1" <<< "$GOOGLE_SERVICES"; }
           client='.client[] | select(.client_info.android_client_info.package_name == "app.findtheirphone")'
           FCM_PROJECT_ID="$(config .project_info.project_id)"
