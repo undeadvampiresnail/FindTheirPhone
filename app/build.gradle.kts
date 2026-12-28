@@ -51,6 +51,11 @@ android {
     }
 }
 
+// Maven Central sometimes refuses GitHub's machines, which failed a release once. This is Google's copy of it.
+tasks.withType<Test>().configureEach {
+    systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
