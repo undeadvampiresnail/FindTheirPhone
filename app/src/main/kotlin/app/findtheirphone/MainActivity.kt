@@ -156,7 +156,7 @@ class MainActivity : Activity() {
         showStatus()
     }
 
-    private fun volume() = settings.getInt("volume", 60)
+    private fun volume() = settings.getInt("ring_volume", 20)
 
     private fun drawVolume() {
         val label = text("Volume: ${volume()}%", 18f)
@@ -168,7 +168,7 @@ class MainActivity : Activity() {
             setPadding(paddingLeft, dp(12), paddingRight, dp(12))
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar, value: Int, byPerson: Boolean) {
-                    settings.edit().putInt("volume", value * 10).apply()
+                    settings.edit().putInt("ring_volume", value * 10).apply()
                     label.text = "Volume: ${value * 10}%"
                 }
 
