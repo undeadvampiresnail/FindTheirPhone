@@ -128,7 +128,13 @@ class MainActivity : Activity() {
     /** Never during a ring or while linking: Android closes the app to replace it. */
     private fun install(ready: Update) {
         if (RingService.ringing || code != null || busy || System.currentTimeMillis() < ringUntil) return
-        App.background { runCatching { Updater.install(applicationContext, ready) } }
+        Updater.setProblem(this, null)
+        App.background {
+            runCatching { Updater.install(applicationContext, ready) }.onFailure {
+                Updater.setProblem(applicationContext, it.message ?: it.javaClass.simpleName)
+                App.onMain { showUpdateProblem() }
+            }
+        }
     }
 
     private fun drawUpdate(ready: Update) {
@@ -136,6 +142,15 @@ class MainActivity : Activity() {
         if (ready.notes.isNotEmpty()) text(ready.notes)
         if (Updater.canBeSilent) text("It installs by itself when you leave the app.")
         button("Update now") { install(ready) }
+        val problem = Updater.problem(this) ?: return
+        text("The last try didn't install. Android said: $problem")
+        button("Download it in the browser instead") {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("${Updater.url}/FindPartnersPhone.apk")))
+        }
+    }
+
+    fun showUpdateProblem() {
+        if (visible) draw()
     }
 
     // Ringing the other phone

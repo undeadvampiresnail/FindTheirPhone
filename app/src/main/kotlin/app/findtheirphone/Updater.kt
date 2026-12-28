@@ -67,6 +67,16 @@ object Updater {
         }
     }
 
+    /** Why Android refused the last update of this version, or null. */
+    fun problem(c: Context): String? =
+        settings(c).getString("update_problem", null)?.takeIf { settings(c).getInt("update_problem_in", 0) == BuildConfig.VERSION_CODE }
+
+    fun setProblem(c: Context, why: String?) {
+        settings(c).edit().putString("update_problem", why).putInt("update_problem_in", BuildConfig.VERSION_CODE).apply()
+    }
+
+    private fun settings(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
     private fun <T> get(name: String, read: (java.io.InputStream) -> T): T {
         val connection = URL("$url/$name").openConnection() as HttpURLConnection
         connection.connectTimeout = 10_000
@@ -92,10 +102,17 @@ object Updater {
     }
 }
 
-/** Shows Android's own "update this app?" question when it wants one. */
+/** Shows Android's own "update this app?" question when it wants one, and keeps the reason if it refuses. */
 class UpdateResult : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, 0) != PackageInstaller.STATUS_PENDING_USER_ACTION) return
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        if (status != PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            if (status == PackageInstaller.STATUS_SUCCESS) return
+            val why = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+            Updater.setProblem(context, "${why ?: "no reason given"} (code $status)")
+            MainActivity.onScreen?.showUpdateProblem()
+            return
+        }
         @Suppress("DEPRECATION")
         val question = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
         val screen = MainActivity.onScreen

@@ -1,6 +1,8 @@
 package app.findtheirphone
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -80,5 +82,15 @@ class UpdaterTest {
         publish(8, sha = "0".repeat(64))
         assertThrows(IOException::class.java) { Updater.download(context, current = 7) }
         assertEquals(0, File(context.cacheDir, "update").listFiles()!!.size)
+    }
+
+    @Test
+    fun keepsTheReasonWhenAndroidRefusesAnUpdate() {
+        val refused = Intent().putExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE_BLOCKED)
+            .putExtra(PackageInstaller.EXTRA_STATUS_MESSAGE, "Blocked")
+        UpdateResult().onReceive(context, refused)
+        assertEquals("Blocked (code 2)", Updater.problem(context))
+        Updater.setProblem(context, null)
+        assertNull(Updater.problem(context))
     }
 }
