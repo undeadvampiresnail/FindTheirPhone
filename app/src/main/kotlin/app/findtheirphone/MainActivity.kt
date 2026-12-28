@@ -129,6 +129,13 @@ class MainActivity : Activity() {
     private fun install(ready: Update) {
         if (RingService.ringing || code != null || busy || System.currentTimeMillis() < ringUntil) return
         Updater.setProblem(this, null)
+        if (!Updater.canBeSilent) {
+            runCatching { Updater.openInstaller(this, ready) }.onFailure {
+                Updater.setProblem(this, it.message ?: it.javaClass.simpleName)
+                showUpdateProblem()
+            }
+            return
+        }
         App.background {
             runCatching { Updater.install(applicationContext, ready) }.onFailure {
                 Updater.setProblem(applicationContext, it.message ?: it.javaClass.simpleName)

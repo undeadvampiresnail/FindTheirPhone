@@ -1,11 +1,13 @@
 package app.findtheirphone
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
+import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -47,6 +49,19 @@ object Updater {
             }
         }
         return Update(build, latest.optString("notes"), file)
+    }
+
+    /**
+     * Opens Android's installer the way a browser does. On a Galaxy S9 with Android 10,
+     * [install] stopped without a word after the PIN, and this way worked.
+     */
+    fun openInstaller(activity: Activity, update: Update) {
+        val file = FileProvider.getUriForFile(activity, "${activity.packageName}.update", update.file)
+        activity.startActivity(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(file, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+        )
     }
 
     /** Android closes the app to replace it. */

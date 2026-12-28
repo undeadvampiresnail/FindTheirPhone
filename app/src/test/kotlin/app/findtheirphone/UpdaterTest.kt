@@ -1,5 +1,6 @@
 package app.findtheirphone
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
@@ -8,10 +9,13 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
@@ -82,6 +86,18 @@ class UpdaterTest {
         publish(8, sha = "0".repeat(64))
         assertThrows(IOException::class.java) { Updater.download(context, current = 7) }
         assertEquals(0, File(context.cacheDir, "update").listFiles()!!.size)
+    }
+
+    @Test
+    fun handsAndroidsInstallerTheDownloadedFile() {
+        publish(8)
+        val update = Updater.download(context, current = 7)!!
+        val screen = Robolectric.buildActivity(Activity::class.java).get()
+        Updater.openInstaller(screen, update)
+        val opened = shadowOf(screen).nextStartedActivity
+        assertEquals("application/vnd.android.package-archive", opened.type)
+        assertTrue(opened.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertEquals(apk.toList(), context.contentResolver.openInputStream(opened.data!!)!!.use { it.readBytes() }.toList())
     }
 
     @Test
