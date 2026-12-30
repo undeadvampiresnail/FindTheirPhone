@@ -1,4 +1,23 @@
 <resources>
-    <style name="AppTheme" parent="@android:style/Theme.DeviceDefault.DayNight"/>
-    <color name="ring_red">#C62828</color>
+    <style name="AppTheme" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowBackground">@color/ground</item>
+        <item name="android:colorBackground">@color/ground</item>
+        <item name="android:colorAccent">@color/blue</item>
+        <item name="android:statusBarColor">@color/ground</item>
+        <item name="android:navigationBarColor">@color/ground</item>
+        <item name="android:windowLightStatusBar">@bool/light</item>
+        <item name="android:windowLightNavigationBar">@bool/light</item>
+        <item name="android:fontFamily">@font/rubik</item>
+    </style>
+
+    <!-- The same by day and by night: it has to be noticed. -->
+    <style name="RingTheme" parent="AppTheme">
+        <item name="android:windowBackground">@color/call</item>
+        <item name="android:statusBarColor">@color/call</item>
+        <item name="android:navigationBarColor">@color/call</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
 </resources>

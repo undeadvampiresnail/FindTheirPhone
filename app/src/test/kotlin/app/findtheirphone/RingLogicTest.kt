@@ -133,13 +133,13 @@ class RingLogicTest {
     @Test
     fun screensOpen() {
         val main = Robolectric.buildActivity(MainActivity::class.java).setup().get()
-        val words = mutableListOf<String>()
-        fun walk(v: View) {
-            if (v is TextView) words += v.text.toString()
-            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
-        }
-        walk(main.window.decorView)
-        assertTrue(words.toString(), "Ring this phone in 10 seconds" in words)
+        fun all(v: View): List<View> = listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { all(v.getChildAt(it)) } else emptyList()
+        fun words() = all(main.window.decorView).filterIsInstance<TextView>().map { it.text.toString() }
+        all(main.window.decorView).single { it.contentDescription == "Settings" }.performClick()
+        assertTrue(words().toString(), "Ring this phone in 10 seconds" in words())
+        @Suppress("DEPRECATION")
+        main.onBackPressed()
+        assertFalse(words().toString(), "Ring this phone in 10 seconds" in words())
         // With nothing ringing, the Stop screen closes at once.
         assertTrue(Robolectric.buildActivity(RingActivity::class.java).setup().get().isFinishing)
     }

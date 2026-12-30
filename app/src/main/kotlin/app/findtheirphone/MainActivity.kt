@@ -7,8 +7,6 @@ import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.content.res.ColorStateList
-import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -18,21 +16,22 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
 import android.text.format.DateUtils
+import android.view.Gravity
 import android.view.View
-import android.view.inputmethod.EditorInfo
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 
 /** Links the two phones, rings the other one, and checks what a ring needs on this one. */
 class MainActivity : Activity() {
-    private lateinit var page: LinearLayout
-    private lateinit var status: TextView
-    private lateinit var version: TextView
+    private lateinit var page: Page
+    private var disc: RingDisc? = null
+    private var status: TextView? = null
+    private var version: TextView? = null
+    private var nameField: EditText? = null
+    private var codeField: EditText? = null
     private val handler = Handler(Looper.getMainLooper())
     private val settings by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
     private var code: String? = null
@@ -46,16 +45,15 @@ class MainActivity : Activity() {
     private var askedToUpdate = false
     private var inSettings = false
     private var partnerBeforeCode: String? = null
+    private var showingSettings = false
+    private var typingCode = false
+    private var sending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!RingService.ringing) SoundOverride(this).restoreVolume()
-        val pad = dp(20)
-        page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-        }
-        setContentView(ScrollView(this).apply { addView(page) })
+        page = Page(this)
+        setContentView(page.view)
     }
 
     // Drawn again each time, because the person may be back from a settings screen.
@@ -86,18 +84,54 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<String>, results: IntArray) = draw()
 
-    private fun draw() {
-        page.removeAllViews()
-        update?.let { drawUpdate(it) }
+    @Deprecated("Replaced by a library this app doesn't use")
+    override fun onBackPressed() {
         when {
-            !App.connected -> text("This build isn't connected to a server, so it can only ring this phone.")
-            state.partner != null && Server.linked(this) && code == null -> drawRing(state.partner!!)
+            showingSettings -> go { showingSettings = false }
+            typingCode -> go { typingCode = false }
+            else -> @Suppress("DEPRECATION") super.onBackPressed()
+        }
+    }
+
+    /** Changes to another screen, which starts at its top. */
+    private fun go(change: () -> Unit) {
+        change()
+        draw()
+        page.view.scrollTo(0, 0)
+    }
+
+    private val paired get() = state.partner != null && Server.linked(this) && code == null
+
+    private fun draw() {
+        page.clear()
+        disc = null
+        status = null
+        version = null
+        when {
+            showingSettings -> drawSettings()
+            App.connected && paired -> drawRing(state.partner!!)
             else -> drawLink()
         }
+    }
+
+    private fun drawTop(words: String) {
+        page.bar(words, R.drawable.ic_settings, "Settings", iconFirst = false) { go { showingSettings = true } }
+        update?.let { drawUpdate(it) }
+        val missing = needs().count { !it.on && !it.optional }
+        if (missing > 0 && (paired || !App.connected)) {
+            val what = if (missing == 1) "1 setting needs" else "$missing settings need"
+            page.notice("This phone may not ring yet", "$what to be turned on.", "Finish setup") { go { showingSettings = true } }
+        }
+    }
+
+    private fun drawSettings() {
+        page.bar("Settings", R.drawable.ic_back, "Back", iconFirst = true) { go { showingSettings = false } }
+        update?.let { drawUpdate(it) }
         drawSetup()
         drawSound()
         drawTest()
-        if (state.partner != null && Server.linked(this) && code == null) drawManage(state.partner!!)
+        if (paired) drawManage(state.partner!!)
+        version = page.label(versionText(), 14f, R.color.muted).also { page.add(it, 40) }
     }
 
     // Updating
@@ -112,7 +146,7 @@ class MainActivity : Activity() {
                 checking = false
                 update = found
                 newest = answer.isSuccess && found == null
-                if (visible && newest && ::version.isInitialized) version.text = versionText()
+                if (visible && newest) version?.text = versionText()
                 if (visible && found != null) {
                     draw()
                     offerUpdate()
@@ -150,13 +184,10 @@ class MainActivity : Activity() {
     }
 
     private fun drawUpdate(ready: Update) {
-        text("Version 0.${ready.build} is ready", 18f)
-        if (ready.notes.isNotEmpty()) text(ready.notes)
-        if (Updater.canBeSilent) text("It installs by itself when you leave the app.")
-        button("Update now") { install(ready) }
+        val notes = listOf(ready.notes, if (Updater.canBeSilent) "It installs when you leave the app." else "")
+        page.notice("Version 0.${ready.build} is ready", notes.filter { it.isNotEmpty() }.joinToString("\n"), "Update now") { install(ready) }
         val problem = Updater.problem(this) ?: return
-        text("The last try didn't install. Android said: $problem")
-        button("Download it in the browser instead") {
+        page.notice("The update didn't install", "Android said: $problem", "Download it in the browser") {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("${Updater.url}/FindPartnersPhone.apk")))
         }
     }
@@ -168,62 +199,99 @@ class MainActivity : Activity() {
     // Ringing the other phone
 
     private fun drawRing(partner: String) {
-        text(partner, 28f)
+        drawTop(getString(R.string.app_name))
+        page.title("$partner's phone", 20)
         if (state.partnerSeen > 0) {
-            text("Last checked in ${DateUtils.getRelativeTimeSpanString(state.partnerSeen, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)}")
+            val now = System.currentTimeMillis()
+            val ago = if (now - state.partnerSeen < DateUtils.MINUTE_IN_MILLIS) {
+                "just now"
+            } else {
+                DateUtils.getRelativeTimeSpanString(state.partnerSeen, now, DateUtils.MINUTE_IN_MILLIS)
+            }
+            page.text("Last online $ago", 4)
         }
+        page.space()
+        disc = RingDisc(this).also {
+            it.setOnClickListener { _ -> if (it.calling) stopRinging() else ring(volume()) }
+            page.add(it, 16)
+        }
+        status = page.text("", 12, R.color.ink).apply {
+            gravity = Gravity.CENTER
+            minLines = 2
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        page.space()
         drawVolume()
-        button("Ring") { ring(volume()) }.apply {
-            textSize = 28f
-            minHeight = dp(96)
-            backgroundTintList = ColorStateList.valueOf(getColor(R.color.ring_red))
-            setTextColor(Color.WHITE)
-        }
-        button("Phone lost? Ring at full volume") { ring(100) }
-        button("Stop ringing") { ask({ Server.stop(this) }) { show(it) } }
-        status = text("", 18f)
+        page.button("Lost phone? Ring at full volume", top = 16) { ring(100) }
         showStatus()
     }
+
+    private fun stopRinging() = ask({ Server.stop(this) }) { show(it) }
 
     private fun volume() = settings.getInt("chosen_volume", DEFAULT_VOLUME)
 
     private fun drawVolume() {
-        val label = text("Volume: ${volume()}%", 18f)
-        add(SeekBar(this).apply {
-            max = VOLUMES.lastIndex
-            progress = VOLUMES.indexOfLast { it <= volume() }
-            contentDescription = "Volume"
-            setPadding(paddingLeft, dp(12), paddingRight, dp(12))
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar, value: Int, byPerson: Boolean) {
-                    settings.edit().putInt("chosen_volume", VOLUMES[value]).apply()
-                    label.text = "Volume: ${VOLUMES[value]}%"
-                }
+        val value = page.label("${volume()}%", 16f, font = R.font.rubik_medium)
+        page.add(
+            LinearLayout(this).apply {
+                addView(page.label("Volume", 16f, font = R.font.rubik_medium), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                addView(value)
+            },
+            8,
+        )
+        page.add(
+            SeekBar(this).apply {
+                max = VOLUMES.lastIndex
+                progress = VOLUMES.indexOfLast { it <= volume() }
+                contentDescription = "Volume"
+                progressTintList = page.tint(R.color.blue)
+                progressBackgroundTintList = page.tint(R.color.muted)
+                thumbTintList = page.tint(R.color.blue)
+                splitTrack = false
+                setPadding(page.dp(8), 0, page.dp(8), 0)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar, step: Int, byPerson: Boolean) {
+                        settings.edit().putInt("chosen_volume", VOLUMES[step]).apply()
+                        value.text = "${VOLUMES[step]}%"
+                    }
 
-                override fun onStartTrackingTouch(bar: SeekBar) = Unit
-                override fun onStopTrackingTouch(bar: SeekBar) = Unit
-            })
-        })
+                    override fun onStartTrackingTouch(bar: SeekBar) = Unit
+                    override fun onStopTrackingTouch(bar: SeekBar) = Unit
+                })
+            },
+            height = page.dp(48),
+        )
     }
 
-    private fun ring(volume: Int) = ask({ Server.ring(this, volume) }) {
-        ringUntil = System.currentTimeMillis() + RingService.MAX_RING_MS + 35_000
-        show(it)
-        refreshIn(1_000)
+    private fun ring(volume: Int) {
+        if (busy) return
+        sending = true
+        showStatus()
+        ask({ Server.ring(this, volume) }, { sending = false; showStatus() }) {
+            sending = false
+            ringUntil = System.currentTimeMillis() + RingService.MAX_RING_MS + 35_000
+            show(it)
+            refreshIn(1_000)
+        }
     }
 
     private fun showStatus() {
         val name = state.partner ?: return
-        if (ringUntil == 0L) return // An old ring, from before the app was opened.
-        status.text = when (state.ringStatus) {
-            "sent" -> "Sent. Waiting for $name's phone…"
-            "ringing" -> "$name's phone is ringing."
-            "stopped" -> "The ring was stopped."
-            "ended" -> "It rang for 2 minutes and nobody stopped it."
-            "unreachable" -> "Couldn't reach $name's phone. It may be off or have no internet."
-            "gone" -> "The app was removed from $name's phone."
-            "failed" -> "The ring didn't work. Try again."
-            else -> ""
+        val now = System.currentTimeMillis()
+        disc?.calling = sending || (state.ringStatus in listOf("sent", "ringing") && now < ringUntil)
+        status?.text = when {
+            sending -> "Calling $name's phone…"
+            ringUntil == 0L -> "" // An old ring, from before the app was opened.
+            else -> when (state.ringStatus) {
+                "sent" -> "Waiting for $name's phone…"
+                "ringing" -> "$name's phone is ringing."
+                "stopped" -> "The ring was stopped."
+                "ended" -> "It rang for 2 minutes and nobody stopped it."
+                "unreachable" -> "Couldn't reach $name's phone. It may be off or have no internet."
+                "gone" -> "The app was removed from $name's phone."
+                "failed" -> "The ring didn't work. Try again."
+                else -> ""
+            }
         }
     }
 
@@ -235,7 +303,7 @@ class MainActivity : Activity() {
         // While a code is showing, wait for a phone other than the one linked before.
         val linked = code != null && new.partnerId != null && new.partnerId != partnerBeforeCode
         if (linked) code = null
-        if (linked || (code == null && new.partner != old.partner)) draw() else if (::status.isInitialized) showStatus()
+        if (linked || (code == null && new.partner != old.partner)) go { typingCode = false } else showStatus()
     }
 
     private fun refreshIn(ms: Long) {
@@ -255,19 +323,21 @@ class MainActivity : Activity() {
                 if (!visible) return@onMain
                 answer?.let { show(it) }
                 val ringing = state.ringStatus in listOf("sent", "ringing") && System.currentTimeMillis() < ringUntil
+                showStatus()
                 if (code != null) refreshIn(2_000) else if (ringing) refreshIn(1_000)
             }
         }
     }
 
     /** Runs [work] off the main thread, then [done] with its answer, or shows what went wrong. */
-    private fun <T> ask(work: () -> T, done: (T) -> Unit) {
+    private fun <T> ask(work: () -> T, failed: () -> Unit = {}, done: (T) -> Unit) {
         if (busy) return
         busy = true
         App.background {
             val result = runCatching(work)
             App.onMain {
                 busy = false
+                if (result.isFailure) failed()
                 if (!visible) return@onMain
                 result.onSuccess(done).onFailure {
                     toast((it as? ServerProblem)?.message ?: "Couldn't connect. Check this phone's internet and try again.")
@@ -283,35 +353,63 @@ class MainActivity : Activity() {
     // Linking
 
     private fun drawLink() {
-        text("Link your two phones", 24f)
-        val shown = code
-        if (shown != null) {
-            text("Open this app on the other phone and type this code. It works once, for 10 minutes.")
-            text("${shown.take(4)}-${shown.drop(4)}", 40f)
-            button("Cancel") { cancelCode() }
+        val name = nameField?.text?.toString() ?: settings.getString("name", "")!!
+        val typed = codeField?.text?.toString().orEmpty()
+        nameField = null
+        codeField = null
+        drawTop(getString(R.string.app_name))
+        if (!App.connected) {
+            page.title("Not connected", 20)
+            page.text("This build isn't connected to a server, so it can only ring this phone.")
             return
         }
-        val name = field("Your name, as the other phone will show it", settings.getString("name", "")!!, InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+        val shown = code
+        if (shown != null) {
+            page.title("Type this code on the other phone", 20)
+            page.text("Open this app there and choose \"Enter a code\". The code works once, for 10 minutes.")
+            page.code(shown)
+            page.text("Waiting for the other phone…", 24).gravity = Gravity.CENTER
+            page.space()
+            page.button("Cancel", Page.Look.PLAIN, 24) { cancelCode() }
+            return
+        }
+        if (typingCode) {
+            page.title("Enter the code", 20)
+            page.text("It's on the other phone's screen.")
+            val field = page.field("Code", typed, InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+            field.letterSpacing = 0.1f
+            codeField = field
+            page.button("Link phones", Page.Look.MAIN, 24) {
+                if (field.text.isBlank()) return@button toast("Type the code first.")
+                ask({ Server.join(this, settings.getString("name", "")!!, PushService.token(), field.text.toString()) }) { show(it) }
+            }
+            page.button("Back", Page.Look.PLAIN) { go { typingCode = false } }
+            return
+        }
+        page.title("Ring each other's phones, even on silent", 20)
+        page.text("Install this app on both phones, then link them. One phone shows a code and the other enters it.")
+        val field = page.field("Your name", name, InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+        nameField = field
+        page.text("The other phone shows this when you ring it.", 6).textSize = 14f
         fun withName(work: (String) -> Unit) {
-            val n = name.text.toString().trim()
+            val n = field.text.toString().trim()
             if (n.isEmpty()) return toast("Type your name first.")
             settings.edit().putString("name", n).apply()
             work(n)
         }
-        button("Show a code") {
+        page.space()
+        page.picture()
+        page.space()
+        page.button("Show a code", Page.Look.MAIN, 32) {
             withName { n -> ask({ Server.link(this, n, PushService.token()) }) { showCode(it) } }
         }
-        text("Or, if the other phone is showing a code:")
-        val typed = field("Code", "", InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-        button("Link with this code") {
-            withName { n -> ask({ Server.join(this, n, PushService.token(), typed.text.toString()) }) { show(it) } }
-        }
+        page.button("Enter a code") { withName { go { typingCode = true } } }
     }
 
     private fun showCode(new: String) {
         code = new
         partnerBeforeCode = state.partnerId
-        draw()
+        go { showingSettings = false }
         refreshIn(2_000)
     }
 
@@ -322,15 +420,16 @@ class MainActivity : Activity() {
     }
 
     private fun drawManage(partner: String) {
-        text("Linked phones", 20f)
-        button("Link a new phone instead of $partner's") { ask({ Server.newCode(this) }) { showCode(it) } }
-        button("Unlink") {
+        page.section("Linked phone")
+        page.text("This phone is linked to $partner's.")
+        page.button("Link a different phone") { ask({ Server.newCode(this) }) { showCode(it) } }
+        page.button("Unlink", Page.Look.PLAIN, 4) {
             AlertDialog.Builder(this)
                 .setMessage("Unlink from $partner's phone? Neither phone can ring the other until you link them again.")
                 .setPositiveButton("Unlink") { _, _ ->
                     ask({ Server.unlink(this) }) {
                         state = LinkState.NONE
-                        draw()
+                        go { showingSettings = false }
                     }
                 }
                 .setNegativeButton("Cancel", null)
@@ -340,42 +439,49 @@ class MainActivity : Activity() {
 
     // This phone
 
+    /** Something Android must allow. Without it a ring may not get through, unless it is [optional]. */
+    private class Need(val name: String, val why: String, val on: Boolean, val optional: Boolean = false, val fix: () -> Unit)
+
     @SuppressLint("BatteryLife")
-    private fun drawSetup() {
+    private fun needs(): List<Need> {
         val notifications = getSystemService(NotificationManager::class.java)
         val app = Uri.parse("package:$packageName")
-        val before = page.childCount
+        return buildList {
+            add(Need("Notifications", "Show who is ringing", notifications.areNotificationsEnabled()) {
+                if (Build.VERSION.SDK_INT >= 33 && firstTime("notifications")) {
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+                } else {
+                    open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                }
+            })
+            add(Need("Do Not Disturb", "Ring even while it's on", notifications.isNotificationPolicyAccessGranted) {
+                open(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            })
+            add(Need("Battery", "Keep working while the phone sleeps", getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) {
+                open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, app))
+            })
+            if (Build.VERSION.SDK_INT >= 34) {
+                add(Need("Lock screen", "Show the Stop button while locked", notifications.canUseFullScreenIntent()) {
+                    open(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, app))
+                })
+            }
+            if (Build.VERSION.SDK_INT >= 31) {
+                add(Need("Exact alarms", "Ring without delay", AlarmReceiver.allowed(this@MainActivity)) {
+                    open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, app))
+                })
+            }
+            add(Need("App updates", "Install new versions of this app", Updater.allowed(this@MainActivity), optional = true) {
+                open(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, app))
+            })
+        }
+    }
 
-        need("Notifications", notifications.areNotificationsEnabled()) {
-            if (Build.VERSION.SDK_INT >= 33 && firstTime("notifications")) {
-                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-            } else {
-                open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
-            }
-        }
-        need("Ring through Do Not Disturb", notifications.isNotificationPolicyAccessGranted) {
-            open(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-        }
-        need("Keep working when the phone sleeps", getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) {
-            open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, app))
-        }
-        if (Build.VERSION.SDK_INT >= 34) {
-            need("Show the Stop screen when locked", notifications.canUseFullScreenIntent()) {
-                open(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, app))
-            }
-        }
-        if (Build.VERSION.SDK_INT >= 31) {
-            need("Set exact alarms", AlarmReceiver.allowed(this)) {
-                open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, app))
-            }
-        }
-        need("Install its own updates", Updater.allowed(this)) {
-            open(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, app))
-        }
-        val ready = page.childCount == before
-        page.addView(label(if (ready) "This phone is all set" else "Finish setting up this phone", 20f), before, spaced())
+    private fun drawSetup() {
+        page.section("This phone")
+        page.text(if (needs().all { it.on || it.optional }) "This phone is ready to be rung." else "Turn these on so this phone can be rung.")
+        for (need in needs()) page.row(need.name, need.why, if (need.on) null else "Turn on", need.fix)
         if (Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
-            text("On a Samsung, also open Settings, search for \"sleeping apps\", and make sure this app isn't on that list.")
+            page.notice("One more step on a Samsung", "Open Android's Settings, search for \"sleeping apps\", and make sure this app isn't on that list.", null)
         }
     }
 
@@ -383,9 +489,9 @@ class MainActivity : Activity() {
 
     private fun drawSound() {
         val picked = RingSound.name(this)
-        text("Ring sound", 20f)
-        text("When this phone is rung, it plays ${picked ?: "the chime"}.")
-        button("Choose a sound file") {
+        page.section("Ring sound")
+        page.text("When this phone is rung, it plays ${picked ?: "the chime"}.")
+        page.button("Choose a sound file") {
             val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*")
             try {
                 startActivityForResult(pick, PICK_SOUND)
@@ -394,7 +500,7 @@ class MainActivity : Activity() {
                 toast("This phone has no app for choosing files.")
             }
         }
-        if (picked != null) button("Use the chime") {
+        if (picked != null) page.button("Use the chime", Page.Look.PLAIN, 4) {
             RingSound.useChime(this)
             draw()
         }
@@ -414,9 +520,10 @@ class MainActivity : Activity() {
     }
 
     private fun drawTest() {
-        text("Test this phone", 20f)
-        if (state.partner == null || code != null) drawVolume()
-        button("Ring this phone in 10 seconds") {
+        page.section("Test")
+        page.text("Hear what this phone does when it's rung.")
+        if (!paired) drawVolume()
+        page.button("Ring this phone in 10 seconds") {
             if (!AlarmReceiver.allowed(this)) {
                 toast("Turn on exact alarms first.")
             } else {
@@ -424,9 +531,11 @@ class MainActivity : Activity() {
                 toast("Ringing in 10 seconds. Lock the phone now.")
             }
         }
-        if (RingService.ringing) button("Stop this phone's ring") { RingService.stop() }
-        LastRing.read(this)?.let { text("Last ring here: $it") }
-        version = text(versionText(), 14f)
+        if (RingService.ringing) page.button("Stop this phone's ring") { RingService.stop() }
+        val last = LastRing.read(this) ?: return
+        page.button("Details of the last ring", Page.Look.PLAIN, 4) {
+            AlertDialog.Builder(this).setTitle("Last ring on this phone").setMessage(last).setPositiveButton("Close", null).show()
+        }
     }
 
     private fun versionText() = "Version ${BuildConfig.VERSION_NAME}" + if (newest) ", the newest" else ""
@@ -446,42 +555,7 @@ class MainActivity : Activity() {
         }
     }
 
-    // Building the page
-
     private fun toast(words: String) = Toast.makeText(this, words, Toast.LENGTH_LONG).show()
-
-    private fun need(name: String, on: Boolean, fix: () -> Unit) {
-        if (!on) button("Turn on: $name", fix)
-    }
-
-    private fun label(words: String, size: Float) = TextView(this).apply {
-        if (size >= 18f) setTextAppearance(android.R.style.TextAppearance_DeviceDefault_Large)
-        text = words
-        textSize = size
-    }
-
-    private fun text(words: String, size: Float = 16f) = label(words, size).also { add(it) }
-
-    private fun button(words: String, action: () -> Unit) = Button(this).apply {
-        text = words
-        isAllCaps = false
-        setOnClickListener { action() }
-    }.also { add(it) }
-
-    private fun field(words: String, value: String, type: Int) = EditText(this).apply {
-        hint = words
-        setText(value)
-        inputType = InputType.TYPE_CLASS_TEXT or type
-        imeOptions = EditorInfo.IME_ACTION_DONE
-    }.also { add(it) }
-
-    private fun add(view: View) = page.addView(view, spaced())
-
-    private fun spaced() =
-        LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            .apply { topMargin = dp(10) }
-
-    private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
 
     companion object {
         private const val DEFAULT_VOLUME = 5

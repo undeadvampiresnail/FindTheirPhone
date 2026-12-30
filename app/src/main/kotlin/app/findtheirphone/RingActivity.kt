@@ -3,8 +3,9 @@ package app.findtheirphone
 import android.app.Activity
 import android.os.Bundle
 import android.view.Gravity
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -20,22 +21,23 @@ class RingActivity : Activity() {
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding((32 * dp).toInt(), 0, (32 * dp).toInt(), 0)
-                setBackgroundColor(getColor(R.color.ring_red))
-                addView(TextView(context).apply {
-                    text = RingService.title()
-                    textSize = 28f
-                    gravity = Gravity.CENTER
-                    setTextColor(0xFFFFFFFF.toInt())
-                })
+                setPadding((24 * dp).toInt(), (24 * dp).toInt(), (24 * dp).toInt(), (24 * dp).toInt())
                 addView(
-                    Button(context).apply {
-                        text = "Stop"
+                    TextView(context).apply {
+                        text = RingService.title()
                         textSize = 32f
+                        typeface = resources.getFont(R.font.rubik_semibold)
+                        gravity = Gravity.CENTER
+                        setTextColor(getColor(android.R.color.white))
+                    },
+                    LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT),
+                )
+                addView(
+                    RingDisc(context).apply {
+                        calling = true
                         setOnClickListener { RingService.stop() }
                     },
-                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (140 * dp).toInt())
-                        .apply { topMargin = (48 * dp).toInt() },
+                    LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = (40 * dp).toInt() },
                 )
             },
         )

@@ -7,7 +7,8 @@ The two phones link with a one-time code; there are no accounts. A ring goes thr
 | Path | What it does |
 | --- | --- |
 | `app/` | The Android app |
-| `MainActivity.kt` | Linking, the Ring button, volume and permission checks |
+| `MainActivity.kt` | The screens: linking, ringing and settings |
+| `Page.kt`, `RingDisc.kt` | The pieces the screens are built from, and the big Ring and Stop button |
 | `Server.kt`, `PushService.kt` | Talk to the server, and receive rings |
 | `RingService.kt`, `SoundOverride.kt` | Sound the alarm at the chosen volume for up to 2 minutes, then put the volume back |
 | `RingSound.kt` | The chime, or a sound file picked on that phone. A picked file stays on the phone |
@@ -38,3 +39,5 @@ The app reads its server address and Firebase app details from the environment w
 Releases take them from the secret `GOOGLE_SERVICES` (the whole `google-services.json`) and the Actions variable `SERVER_URL`. They also need the secrets `SIGNING` (the key file in base64) and `SIGNING_PASSWORD`. Nothing is released until all of them are set.
 
 `ServerTest` checks the app against the real server code. Run `node test/local.js` in `server/`, then the unit tests with `TEST_SERVER_URL=http://127.0.0.1:8799`.
+
+The app's typeface is Rubik, under the SIL Open Font License in `licenses/`.

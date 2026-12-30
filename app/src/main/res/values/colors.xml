@@ -1,0 +1,14 @@
+<resources>
+    <color name="ground">#F2F5FB</color>
+    <color name="surface">#FFFFFF</color>
+    <color name="tint">#DFE6F8</color>
+    <color name="ink">#1B2340</color>
+    <color name="muted">#59627F</color>
+    <color name="blue">#3850B8</color>
+    <color name="on_blue">#FFFFFF</color>
+    <!-- The bell and the screen it calls from, by day and by night. -->
+    <color name="bell">#FFC43D</color>
+    <color name="bell_ink">#1B2340</color>
+    <color name="call">#26336F</color>
+    <bool name="light">true</bool>
+</resources>
