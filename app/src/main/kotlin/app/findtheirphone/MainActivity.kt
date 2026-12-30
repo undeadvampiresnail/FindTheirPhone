@@ -241,7 +241,7 @@ class MainActivity : Activity() {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         detail = page.text("", 4).apply {
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_HORIZONTAL
             minLines = 2
         }
         page.space()
@@ -355,7 +355,7 @@ class MainActivity : Activity() {
                 mode = RingDisc.Mode.CALLING
                 "Not ringing yet" to when {
                     offline -> OFFLINE
-                    slow -> "$name's phone may be asleep or have a poor connection. Still calling it, so there's no need to tap again."
+                    slow -> "$name's phone may be asleep. Still calling it, so there's no need to tap again."
                     else -> "Sent. Waiting for $name's phone to answer."
                 }
             }
