@@ -32,6 +32,7 @@ import android.widget.Toast
 class MainActivity : Activity() {
     private lateinit var page: LinearLayout
     private lateinit var status: TextView
+    private lateinit var version: TextView
     private val handler = Handler(Looper.getMainLooper())
     private val settings by lazy { getSharedPreferences("settings", MODE_PRIVATE) }
     private var code: String? = null
@@ -41,6 +42,7 @@ class MainActivity : Activity() {
     private var ringUntil = 0L
     private var update: Update? = null
     private var checking = false
+    private var newest = false
     private var askedToUpdate = false
     private var inSettings = false
     private var partnerBeforeCode: String? = null
@@ -104,10 +106,13 @@ class MainActivity : Activity() {
         if (checking || update != null || !Updater.allowed(this)) return offerUpdate()
         checking = true
         App.background {
-            val found = runCatching { Updater.download(this) }.getOrNull()
+            val answer = runCatching { Updater.download(this) }
+            val found = answer.getOrNull()
             App.onMain {
                 checking = false
                 update = found
+                newest = answer.isSuccess && found == null
+                if (visible && newest && ::version.isInitialized) version.text = versionText()
                 if (visible && found != null) {
                     draw()
                     offerUpdate()
@@ -421,8 +426,10 @@ class MainActivity : Activity() {
         }
         if (RingService.ringing) button("Stop this phone's ring") { RingService.stop() }
         LastRing.read(this)?.let { text("Last ring here: $it") }
-        text("Version ${BuildConfig.VERSION_NAME}", 14f)
+        version = text(versionText(), 14f)
     }
+
+    private fun versionText() = "Version ${BuildConfig.VERSION_NAME}" + if (newest) ", the newest" else ""
 
     private fun firstTime(what: String): Boolean {
         val first = !settings.getBoolean("asked_$what", false)
