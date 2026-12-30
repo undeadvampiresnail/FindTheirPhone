@@ -3,12 +3,15 @@ package app.findtheirphone
 import android.animation.ValueAnimator
 import android.content.Context
 import android.os.Looper
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -104,11 +107,62 @@ class RingSpeedTest {
     private fun disc(a: MainActivity) = all(a.window.decorView).filterIsInstance<RingDisc>().single()
     private fun words(a: MainActivity) = all(a.window.decorView).filterIsInstance<TextView>().map { it.text.toString() }
 
+    private fun tap(a: MainActivity, words: String) = all(a.window.decorView).first { it is TextView && it.text.toString() == words }.performClick()
+    private fun pass(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(ms, TimeUnit.MILLISECONDS)
+
+    private fun tapRing(a: MainActivity) {
+        disc(a).performClick()
+        pass(600)
+        tap(a, "Ring now")
+    }
+
+    private fun touch(v: View, action: Int) {
+        v.layout(0, 0, 600, 600)
+        val now = SystemClock.uptimeMillis()
+        v.dispatchTouchEvent(MotionEvent.obtain(now, now, action, 300f, 300f, 0))
+    }
+
+    @Test
+    fun aQuickDoubleTapDoesNotRing() {
+        val app = open()
+        disc(app).performClick()
+        tap(app, "Ring now")
+        pass(1_000)
+        Thread.sleep(300)
+        assertFalse("/ring" in asked)
+        tap(app, "Cancel")
+        assertEquals("Ring", disc(app).contentDescription)
+    }
+
+    @Test
+    fun fullVolumeOnlyRingsAfterALongPress() {
+        val app = open()
+        tap(app, "Lost phone? Ring at full volume")
+        pass(600)
+        // Let go at once: letting time pass here would run the whole press.
+        touch(disc(app), MotionEvent.ACTION_DOWN)
+        touch(disc(app), MotionEvent.ACTION_UP)
+        pass(3_000)
+        Thread.sleep(300)
+        assertFalse("/ring" in asked)
+        touch(disc(app), MotionEvent.ACTION_DOWN)
+        pass(1_700)
+        waitFor("the ring", 3) { "/ring" in asked }
+    }
+
+    @Test
+    fun leavingTheAppForgetsTheQuestion() {
+        val app = Robolectric.buildActivity(MainActivity::class.java).setup()
+        tap(app.get(), "Lost phone? Ring at full volume")
+        app.pause().resume()
+        assertEquals("Ring", disc(app.get()).contentDescription)
+    }
+
     @Test
     fun aStuckUpdateCheckDoesNotHoldUpARing() {
         val app = open()
         waitFor("the update check to start", 5) { held.isNotEmpty() }
-        disc(app).performClick()
+        tapRing(app)
         waitFor("the ring", 3) { "/ring" in asked }
         waitFor("the answer", 3) { "Not ringing yet" in words(app) }
         assertEquals("Cancel", disc(app).contentDescription)
@@ -123,7 +177,7 @@ class RingSpeedTest {
         // Android may repeat a dropped request itself, so drop more than one.
         ringsToDrop = 4
         val app = open()
-        disc(app).performClick()
+        tapRing(app)
         waitFor("a note that it is trying again", 5) { "This phone's connection is bad. Still trying." in words(app) }
         waitFor("the ring to get through", 12) { "Not ringing yet" in words(app) }
     }
@@ -132,7 +186,7 @@ class RingSpeedTest {
     fun stopWorksWhileARingIsStillTrying() {
         ringsToDrop = 1_000
         val app = open()
-        disc(app).performClick()
+        tapRing(app)
         waitFor("a second try", 8) { asked.count { it == "/ring" } >= 2 }
         shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
         disc(app).performClick()

@@ -10,5 +10,7 @@
     <color name="bell">#FFC43D</color>
     <color name="bell_ink">#1B2340</color>
     <color name="call">#26336F</color>
+    <color name="on_loud">#FFFFFF</color>
+    <color name="loud">#C5352C</color>
     <bool name="light">true</bool>
 </resources>

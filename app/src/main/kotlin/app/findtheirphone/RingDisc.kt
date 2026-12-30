@@ -5,6 +5,8 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.Drawable
+import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.LinearInterpolator
@@ -15,15 +17,22 @@ import kotlin.math.min
 /**
  * The big round button. A line runs around it while it is still calling the
  * other phone, and the bell only sends ripples out once that phone is ringing.
+ * For a loud ring it is red and has to be held down, so a stray tap does nothing.
  */
 class RingDisc(context: Context) : View(context) {
-    enum class Mode(val word: String) { IDLE("Ring"), CALLING("Cancel"), RINGING("Stop") }
+    enum class Mode(val word: String) { IDLE("Ring"), CALLING("Cancel"), RINGING("Stop"), HOLD("Hold") }
 
     var mode = Mode.IDLE
         set(value) {
             if (field == value) return
             field = value
-            contentDescription = words()
+            val loud = value == Mode.HOLD
+            contentDescription = if (loud) "Ring now" else words()
+            fill.color = context.getColor(if (loud) R.color.loud else R.color.bell)
+            line.color = context.getColor(if (loud) R.color.loud else R.color.blue)
+            val ink = context.getColor(if (loud) R.color.on_loud else R.color.bell_ink)
+            bell.setTint(ink)
+            letters.color = ink
             move()
             invalidate()
         }
@@ -56,6 +65,47 @@ class RingDisc(context: Context) : View(context) {
         contentDescription = words()
     }
 
+    /** Called when the button was held down long enough in [Mode.HOLD]. */
+    var onHeld: (() -> Unit)? = null
+    private var heldSince = 0L
+    private val holding = object : Runnable {
+        override fun run() {
+            if (heldSince == 0L) return
+            if (SystemClock.uptimeMillis() - heldSince < HOLD_MS) {
+                invalidate()
+                postOnAnimation(this)
+            } else {
+                letGo()
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                onHeld?.invoke()
+            }
+        }
+    }
+
+    private fun letGo() {
+        heldSince = 0
+        isPressed = false
+        removeCallbacks(holding)
+        invalidate()
+    }
+
+    private fun onHold(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                // Otherwise a finger that moves a little scrolls the page and ends the hold.
+                parent?.requestDisallowInterceptTouchEvent(true)
+                heldSince = SystemClock.uptimeMillis()
+                isPressed = true
+                postOnAnimation(holding)
+            }
+            MotionEvent.ACTION_MOVE -> if (heldSince > 0 && outside(event)) letGo()
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> letGo()
+        }
+        return true
+    }
+
+    private fun outside(event: MotionEvent) = hypot(event.x - width / 2f, event.y - height / 2f) > height / 2f * 0.8f
+
     private fun words() = mode.word
 
     /** As wide as the page, but never so tall that it pushes the controls off a small screen. */
@@ -71,7 +121,14 @@ class RingDisc(context: Context) : View(context) {
         val y = height / 2f
         val outer = height / 2f
         val disc = outer * DISC
-        if (mode == Mode.CALLING) {
+        if (mode == Mode.HOLD) {
+            val ring = outer * 0.8f
+            val part = if (heldSince == 0L) 0f else ((SystemClock.uptimeMillis() - heldSince) / HOLD_MS.toFloat()).coerceAtMost(1f)
+            line.alpha = 60
+            canvas.drawCircle(x, y, ring, line)
+            line.alpha = 255
+            if (part > 0) canvas.drawArc(x - ring, y - ring, x + ring, y + ring, -90f, 360 * part, false, line)
+        } else if (mode == Mode.CALLING) {
             val ring = outer * 0.8f
             line.alpha = 50
             canvas.drawCircle(x, y, ring, line)
@@ -96,7 +153,7 @@ class RingDisc(context: Context) : View(context) {
 
         val icon = (disc * 0.36f * pressed).toInt()
         val top = y - disc * 0.2f
-        (if (mode == Mode.IDLE) bell else stop).apply {
+        (if (mode == Mode.IDLE || mode == Mode.HOLD) bell else stop).apply {
             setBounds((x - icon).toInt(), (top - icon).toInt(), (x + icon).toInt(), (top + icon).toInt())
             draw(canvas)
         }
@@ -106,7 +163,8 @@ class RingDisc(context: Context) : View(context) {
 
     /** Only the disc itself takes a tap, not the empty corners beside it. */
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.action == MotionEvent.ACTION_DOWN && hypot(event.x - width / 2f, event.y - height / 2f) > height / 2f * 0.8f) return false
+        if (event.action == MotionEvent.ACTION_DOWN && outside(event)) return false
+        if (mode == Mode.HOLD) return onHold(event)
         return super.onTouchEvent(event)
     }
 
@@ -125,6 +183,7 @@ class RingDisc(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         motion?.cancel()
         motion = null
+        letGo()
         super.onDetachedFromWindow()
     }
 
@@ -132,7 +191,7 @@ class RingDisc(context: Context) : View(context) {
         motion?.cancel()
         motion = null
         // Someone who turned animations off sees a still picture instead.
-        if (mode == Mode.IDLE || !isAttachedToWindow || !ValueAnimator.areAnimatorsEnabled()) return
+        if (mode == Mode.IDLE || mode == Mode.HOLD || !isAttachedToWindow || !ValueAnimator.areAnimatorsEnabled()) return
         motion = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 3_000
             repeatCount = ValueAnimator.INFINITE
@@ -147,5 +206,6 @@ class RingDisc(context: Context) : View(context) {
 
     companion object {
         private const val DISC = 0.6f
+        private const val HOLD_MS = 1_500L
     }
 }

@@ -49,6 +49,10 @@ class MainActivity : Activity() {
     private var partnerBeforeCode: String? = null
     private var showingSettings = false
     private var typingCode = false
+
+    /** The volume of a ring that still has to be confirmed. */
+    private var asking: Int? = null
+    private var askedAt = 0L
     private var sending = false
     private var retrying = false
     private var ringProblem: String? = null
@@ -86,6 +90,8 @@ class MainActivity : Activity() {
     override fun onPause() {
         visible = false
         onScreen = null
+        // The app never opens again with a ring one tap away.
+        asking = null
         handler.removeCallbacksAndMessages(null)
         super.onPause()
     }
@@ -103,6 +109,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         when {
             showingSettings -> go { showingSettings = false }
+            asking != null -> go { asking = null }
             typingCode -> go { typingCode = false }
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
@@ -125,6 +132,7 @@ class MainActivity : Activity() {
         version = null
         when {
             showingSettings -> drawSettings()
+            App.connected && paired && asking != null -> drawAsk(state.partner!!, asking!!)
             App.connected && paired -> drawRing(state.partner!!)
             else -> drawLink()
         }
@@ -230,7 +238,7 @@ class MainActivity : Activity() {
         disc = RingDisc(this).also {
             it.setOnClickListener { _ ->
                 when {
-                    it.mode == RingDisc.Mode.IDLE -> ring(volume())
+                    it.mode == RingDisc.Mode.IDLE -> askToRing(volume())
                     // A quick second tap on Ring isn't meant to cancel it.
                     SystemClock.elapsedRealtime() - ringStarted > 800 -> stopRinging()
                 }
@@ -246,8 +254,45 @@ class MainActivity : Activity() {
         }
         page.space()
         drawVolume()
-        page.button("Lost phone? Ring at full volume", top = 16) { ring(100) }
+        page.button("Lost phone? Ring at full volume", top = 16) { askToRing(100) }
         showStatus()
+    }
+
+    private fun askToRing(volume: Int) {
+        askedAt = SystemClock.elapsedRealtime()
+        go { asking = volume }
+    }
+
+    /** Shown before every ring, so a stray tap can't set the other phone off. A loud ring takes a long press. */
+    private fun drawAsk(partner: String, volume: Int) {
+        fun send() {
+            // A quick double tap on the button before this screen isn't a yes.
+            if (SystemClock.elapsedRealtime() - askedAt < 500) return
+            go { asking = null }
+            ring(volume)
+        }
+        page.bar("Back", R.drawable.ic_back, "Back", iconFirst = true) { go { asking = null } }
+        page.title(if (volume == 100) "Ring $partner's phone at full volume?" else "Ring $partner's phone?", 20)
+        if (volume >= LOUD) {
+            page.text(if (volume == 100) "It will be as loud as it can, even on silent." else "It will ring at $volume%, even on silent. That's loud.")
+            page.space()
+            page.add(
+                RingDisc(this).apply {
+                    mode = RingDisc.Mode.HOLD
+                    onHeld = { send() }
+                    // Only a screen reader or a keyboard gets here. A finger has to hold.
+                    setOnClickListener { send() }
+                },
+                16,
+            )
+            page.status().text = "Hold to ring"
+            page.space()
+        } else {
+            page.text("It will chime at $volume%, even on silent.")
+            page.space()
+            page.button("Ring now", Page.Look.MAIN, 24) { send() }
+        }
+        page.button("Cancel") { go { asking = null } }
     }
 
     private fun stopRinging() {
@@ -659,6 +704,9 @@ class MainActivity : Activity() {
     companion object {
         private const val OFFLINE = "This phone lost its connection, so this may be out of date."
         private const val DEFAULT_VOLUME = 5
+
+        /** From this volume on, a ring takes a long press. */
+        private const val LOUD = 50
         private const val PICK_SOUND = 7
 
         /** Finer at the quiet end, where a small change is easy to hear. */

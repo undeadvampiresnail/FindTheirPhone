@@ -1,6 +1,6 @@
 # Find partner's phone
 
-An Android app for two people. One taps Ring and the other's phone chimes at the volume you choose, even on silent.
+An Android app for two people. One rings and the other's phone chimes at the volume you choose, even on silent. It asks before it rings, and a loud ring takes a long press, so a stray tap does nothing.
 
 The two phones link with a one-time code; there are no accounts. A ring goes through a small server on Cloudflare Workers, which wakes the other phone with a Firebase push message.
 

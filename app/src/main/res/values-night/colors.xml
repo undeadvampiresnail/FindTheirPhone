@@ -6,5 +6,6 @@
     <color name="muted">#A8B1CF</color>
     <color name="blue">#A9B9FF</color>
     <color name="on_blue">#171D35</color>
+    <color name="loud">#D9483E</color>
     <bool name="light">false</bool>
 </resources>
