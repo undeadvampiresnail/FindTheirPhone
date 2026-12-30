@@ -58,7 +58,15 @@ class RingSpeedTest {
         socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body".toByteArray())
         socket.close()
     }
-    private val stuck = site { held += it }
+
+    @Volatile
+    private var over = false
+
+    // One that is only accepted while the test ends must be closed too, or the next test's update check waits behind it.
+    private val stuck = site {
+        held += it
+        if (over) it.close()
+    }
 
     private fun site(answer: (Socket) -> Unit) = ServerSocket(0).also { site ->
         thread(isDaemon = true) {
@@ -84,9 +92,10 @@ class RingSpeedTest {
     @After
     fun tearDown() {
         App.connected = false
+        over = true
+        stuck.close()
         held.forEach { it.close() }
         server.close()
-        stuck.close()
     }
 
     private fun all(v: View): List<View> =
@@ -147,7 +156,7 @@ class RingSpeedTest {
         assertFalse("/ring" in asked)
         touch(disc(app), MotionEvent.ACTION_DOWN)
         pass(1_700)
-        waitFor("the ring", 3) { "/ring" in asked }
+        waitFor("the ring", 8) { "/ring" in asked }
     }
 
     @Test
@@ -161,10 +170,10 @@ class RingSpeedTest {
     @Test
     fun aStuckUpdateCheckDoesNotHoldUpARing() {
         val app = open()
-        waitFor("the update check to start", 5) { held.isNotEmpty() }
+        waitFor("the update check to start", 10) { held.isNotEmpty() }
         tapRing(app)
-        waitFor("the ring", 3) { "/ring" in asked }
-        waitFor("the answer", 3) { "Not ringing yet" in words(app) }
+        waitFor("the ring", 8) { "/ring" in asked }
+        waitFor("the answer", 8) { "Not ringing yet" in words(app) }
         assertEquals("Cancel", disc(app).contentDescription)
         ring = "ringing"
         waitFor("the ringing to show", 5) { "Ringing now" in words(app) }

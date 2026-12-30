@@ -53,6 +53,7 @@ android {
 
 // Maven Central sometimes refuses GitHub's machines, which failed a release once. This is Google's copy of it.
 tasks.withType<Test>().configureEach {
+    testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
 }
 
