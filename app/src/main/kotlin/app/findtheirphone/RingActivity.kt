@@ -34,7 +34,7 @@ class RingActivity : Activity() {
                 )
                 addView(
                     RingDisc(context).apply {
-                        calling = true
+                        mode = RingDisc.Mode.RINGING
                         setOnClickListener { RingService.stop() }
                     },
                     LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = (40 * dp).toInt() },

@@ -12,15 +12,19 @@ import android.widget.Button
 import kotlin.math.hypot
 import kotlin.math.min
 
-/** The big round button: a bell that sends ripples out while a phone is ringing. */
+/**
+ * The big round button. A line runs around it while it is still calling the
+ * other phone, and the bell only sends ripples out once that phone is ringing.
+ */
 class RingDisc(context: Context) : View(context) {
-    /** While true it is a Stop button and the ripples move. */
-    var calling = false
+    enum class Mode(val word: String) { IDLE("Ring"), CALLING("Cancel"), RINGING("Stop") }
+
+    var mode = Mode.IDLE
         set(value) {
             if (field == value) return
             field = value
             contentDescription = words()
-            animateRipples()
+            move()
             invalidate()
         }
 
@@ -37,8 +41,14 @@ class RingDisc(context: Context) : View(context) {
         typeface = resources.getFont(R.font.rubik_semibold)
         textAlign = Paint.Align.CENTER
     }
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = 6 * resources.displayMetrics.density
+        color = context.getColor(R.color.blue)
+    }
     private var wave = 0f
-    private var ripples: ValueAnimator? = null
+    private var motion: ValueAnimator? = null
 
     init {
         isClickable = true
@@ -46,7 +56,7 @@ class RingDisc(context: Context) : View(context) {
         contentDescription = words()
     }
 
-    private fun words() = if (calling) "Stop" else "Ring"
+    private fun words() = mode.word
 
     /** As wide as the page, but never so tall that it pushes the controls off a small screen. */
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
@@ -61,7 +71,13 @@ class RingDisc(context: Context) : View(context) {
         val y = height / 2f
         val outer = height / 2f
         val disc = outer * DISC
-        if (ripples != null) {
+        if (mode == Mode.CALLING) {
+            val ring = outer * 0.8f
+            line.alpha = 50
+            canvas.drawCircle(x, y, ring, line)
+            line.alpha = 255
+            canvas.drawArc(x - ring, y - ring, x + ring, y + ring, wave * 720 - 90, 90f, false, line)
+        } else if (motion != null) {
             for (i in 0 until 3) {
                 val part = (wave + i / 3f) % 1f
                 fill.alpha = (120 * (1 - part)).toInt()
@@ -80,7 +96,7 @@ class RingDisc(context: Context) : View(context) {
 
         val icon = (disc * 0.36f * pressed).toInt()
         val top = y - disc * 0.2f
-        (if (calling) stop else bell).apply {
+        (if (mode == Mode.IDLE) bell else stop).apply {
             setBounds((x - icon).toInt(), (top - icon).toInt(), (x + icon).toInt(), (top + icon).toInt())
             draw(canvas)
         }
@@ -103,21 +119,21 @@ class RingDisc(context: Context) : View(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        animateRipples()
+        move()
     }
 
     override fun onDetachedFromWindow() {
-        ripples?.cancel()
-        ripples = null
+        motion?.cancel()
+        motion = null
         super.onDetachedFromWindow()
     }
 
-    private fun animateRipples() {
-        ripples?.cancel()
-        ripples = null
-        // Someone who turned animations off sees still rings instead.
-        if (!calling || !isAttachedToWindow || !ValueAnimator.areAnimatorsEnabled()) return
-        ripples = ValueAnimator.ofFloat(0f, 1f).apply {
+    private fun move() {
+        motion?.cancel()
+        motion = null
+        // Someone who turned animations off sees a still picture instead.
+        if (mode == Mode.IDLE || !isAttachedToWindow || !ValueAnimator.areAnimatorsEnabled()) return
+        motion = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 3_000
             repeatCount = ValueAnimator.INFINITE
             interpolator = LinearInterpolator()

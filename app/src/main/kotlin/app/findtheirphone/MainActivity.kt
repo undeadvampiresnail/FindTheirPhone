@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.InputType
@@ -29,6 +30,7 @@ class MainActivity : Activity() {
     private lateinit var page: Page
     private var disc: RingDisc? = null
     private var status: TextView? = null
+    private var detail: TextView? = null
     private var version: TextView? = null
     private var nameField: EditText? = null
     private var codeField: EditText? = null
@@ -48,6 +50,19 @@ class MainActivity : Activity() {
     private var showingSettings = false
     private var typingCode = false
     private var sending = false
+    private var retrying = false
+    private var ringProblem: String? = null
+
+    /** Whether the server's last answer got lost, so what the screen says may be old. */
+    private var offline = false
+    private var ringStarted = 0L
+
+    /** Counts the rings sent from here, so an answer to one that was stopped meanwhile is known as old. */
+    @Volatile
+    private var attempt = 0
+
+    /** Changes when something is asked of the server, so an older answer doesn't overwrite a newer one. */
+    private var turn = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,6 +121,7 @@ class MainActivity : Activity() {
         page.clear()
         disc = null
         status = null
+        detail = null
         version = null
         when {
             showingSettings -> drawSettings()
@@ -139,7 +155,7 @@ class MainActivity : Activity() {
     private fun checkForUpdate() {
         if (checking || update != null || !Updater.allowed(this)) return offerUpdate()
         checking = true
-        App.background {
+        App.slow {
             val answer = runCatching { Updater.download(this) }
             val found = answer.getOrNull()
             App.onMain {
@@ -175,7 +191,7 @@ class MainActivity : Activity() {
             }
             return
         }
-        App.background {
+        App.slow {
             runCatching { Updater.install(applicationContext, ready) }.onFailure {
                 Updater.setProblem(applicationContext, it.message ?: it.javaClass.simpleName)
                 App.onMain { showUpdateProblem() }
@@ -212,13 +228,21 @@ class MainActivity : Activity() {
         }
         page.space()
         disc = RingDisc(this).also {
-            it.setOnClickListener { _ -> if (it.calling) stopRinging() else ring(volume()) }
+            it.setOnClickListener { _ ->
+                when {
+                    it.mode == RingDisc.Mode.IDLE -> ring(volume())
+                    // A quick second tap on Ring isn't meant to cancel it.
+                    SystemClock.elapsedRealtime() - ringStarted > 800 -> stopRinging()
+                }
+            }
             page.add(it, 16)
         }
-        status = page.text("", 12, R.color.ink).apply {
+        status = page.status().apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        detail = page.text("", 4).apply {
             gravity = Gravity.CENTER
             minLines = 2
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         page.space()
         drawVolume()
@@ -226,7 +250,14 @@ class MainActivity : Activity() {
         showStatus()
     }
 
-    private fun stopRinging() = ask({ Server.stop(this) }) { show(it) }
+    private fun stopRinging() {
+        if (!sending) return ask({ Server.stop(this) }) { show(it) }
+        attempt++
+        turn++
+        sending = false
+        ringUntil = 0
+        showStatus()
+    }
 
     private fun volume() = settings.getInt("chosen_volume", DEFAULT_VOLUME)
 
@@ -264,35 +295,91 @@ class MainActivity : Activity() {
     }
 
     private fun ring(volume: Int) {
-        if (busy) return
+        if (busy || sending) return
+        val mine = ++attempt
+        turn++
         sending = true
+        retrying = false
+        ringProblem = null
+        offline = false
+        ringStarted = SystemClock.elapsedRealtime()
         showStatus()
-        ask({ Server.ring(this, volume) }, { sending = false; showStatus() }) {
-            sending = false
-            ringUntil = System.currentTimeMillis() + RingService.MAX_RING_MS + 35_000
-            show(it)
-            refreshIn(1_000)
+        App.urgent {
+            val result = runCatching {
+                Server.ringPatiently(this, volume, cancelled = { attempt != mine }) {
+                    App.onMain {
+                        if (attempt == mine) {
+                            retrying = true
+                            showStatus()
+                        }
+                    }
+                }
+            }
+            // Stopped while it was on its way. A failed try may still have got through.
+            if (attempt != mine) runCatching { Server.stop(this) }
+            App.onMain { if (attempt == mine) rang(result) }
         }
     }
 
-    private fun showStatus() {
-        val name = state.partner ?: return
-        val now = System.currentTimeMillis()
-        disc?.calling = sending || (state.ringStatus in listOf("sent", "ringing") && now < ringUntil)
-        status?.text = when {
-            sending -> "Calling $name's phone…"
-            ringUntil == 0L -> "" // An old ring, from before the app was opened.
-            else -> when (state.ringStatus) {
-                "sent" -> "Waiting for $name's phone…"
-                "ringing" -> "$name's phone is ringing."
-                "stopped" -> "The ring was stopped."
-                "ended" -> "It rang for 2 minutes and nobody stopped it."
-                "unreachable" -> "Couldn't reach $name's phone. It may be off or have no internet."
-                "gone" -> "The app was removed from $name's phone."
-                "failed" -> "The ring didn't work. Try again."
-                else -> ""
+    private fun rang(result: Result<LinkState>) {
+        sending = false
+        turn++
+        result.onSuccess {
+            ringUntil = System.currentTimeMillis() + RingService.MAX_RING_MS + 35_000
+            state = it
+            if (visible) refreshIn(1_000)
+        }.onFailure {
+            ringProblem = (it as? ServerProblem)?.message ?: "Couldn't connect. Check this phone's internet and try again."
+            if (it is ServerProblem && it.status == 401) {
+                state = LinkState.NONE
+                if (visible) draw()
             }
         }
+        showStatus()
+    }
+
+    /** Says how far the ring got: still leaving this phone, waiting for the other one, or ringing there. */
+    private fun showStatus() {
+        val name = state.partner ?: return
+        val active = System.currentTimeMillis() < ringUntil
+        val slow = SystemClock.elapsedRealtime() - ringStarted > 8_000
+        var mode = RingDisc.Mode.IDLE
+        val (title, more) = when {
+            sending -> {
+                mode = RingDisc.Mode.CALLING
+                "Sending…" to if (retrying) "This phone's connection is bad. Still trying." else ""
+            }
+            ringProblem != null -> "Not sent" to ringProblem!!
+            ringUntil == 0L -> "" to "" // An old ring, from before the app was opened.
+            state.ringStatus == "sent" && active -> {
+                mode = RingDisc.Mode.CALLING
+                "Not ringing yet" to when {
+                    offline -> OFFLINE
+                    slow -> "$name's phone may be asleep or have a poor connection. Still calling it, so there's no need to tap again."
+                    else -> "Sent. Waiting for $name's phone to answer."
+                }
+            }
+            state.ringStatus == "ringing" && active -> {
+                mode = RingDisc.Mode.RINGING
+                "Ringing now" to when {
+                    offline -> OFFLINE
+                    state.ringTook >= 10 -> "$name's phone is making sound. It took ${state.ringTook} seconds to answer."
+                    else -> "$name's phone is making sound."
+                }
+            }
+            else -> when (state.ringStatus) {
+                "ringing", "ended" -> "It rang for 2 minutes" to "Nobody stopped it."
+                "stopped" -> "Stopped" to ""
+                "sent", "unreachable" -> "No answer" to "$name's phone didn't ring. It may be off or have no internet."
+                "gone" -> "Can't ring" to "The app was removed from $name's phone."
+                "failed" -> "It didn't ring" to "Something went wrong. Try again."
+                else -> "" to ""
+            }
+        }
+        disc?.mode = mode
+        // Setting the same words again would make a screen reader repeat them.
+        if (status?.text?.toString() != title) status?.text = title
+        if (detail?.text?.toString() != more) detail?.text = more
     }
 
     // Keeping up with the server
@@ -313,6 +400,7 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         if (!App.connected || !Server.linked(this)) return
+        val asked = turn
         App.background {
             val answer = try {
                 Server.state(this)
@@ -321,7 +409,16 @@ class MainActivity : Activity() {
             }
             App.onMain {
                 if (!visible) return@onMain
-                answer?.let { show(it) }
+                if (turn == asked) {
+                    offline = answer == null
+                    answer?.let {
+                        // It rings for its full time from when it starts, however late that is.
+                        if (it.ringStatus == "ringing" && state.ringStatus == "sent") {
+                            ringUntil = System.currentTimeMillis() + RingService.MAX_RING_MS + 35_000
+                        }
+                        show(it)
+                    }
+                }
                 val ringing = state.ringStatus in listOf("sent", "ringing") && System.currentTimeMillis() < ringUntil
                 showStatus()
                 if (code != null) refreshIn(2_000) else if (ringing) refreshIn(1_000)
@@ -333,10 +430,12 @@ class MainActivity : Activity() {
     private fun <T> ask(work: () -> T, failed: () -> Unit = {}, done: (T) -> Unit) {
         if (busy) return
         busy = true
-        App.background {
+        turn++
+        App.urgent {
             val result = runCatching(work)
             App.onMain {
                 busy = false
+                turn++
                 if (result.isFailure) failed()
                 if (!visible) return@onMain
                 result.onSuccess(done).onFailure {
@@ -510,7 +609,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         val sound = data?.data
         if (request != PICK_SOUND || result != RESULT_OK || sound == null) return
-        App.background {
+        App.slow {
             val saved = runCatching { RingSound.pick(this, sound) }
             App.onMain {
                 toast(if (saved.isSuccess) "Saved. Test it below." else "That file didn't work. Pick a sound file under 20 MB.")
@@ -558,6 +657,7 @@ class MainActivity : Activity() {
     private fun toast(words: String) = Toast.makeText(this, words, Toast.LENGTH_LONG).show()
 
     companion object {
+        private const val OFFLINE = "This phone lost its connection, so this may be out of date."
         private const val DEFAULT_VOLUME = 5
         private const val PICK_SOUND = 7
 

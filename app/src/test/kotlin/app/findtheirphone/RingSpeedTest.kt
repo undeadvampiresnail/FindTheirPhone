@@ -1,0 +1,145 @@
+package app.findtheirphone
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import androidx.test.core.app.ApplicationProvider
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.io.IOException
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+/** A ring must go out at once, whatever else the app is doing, and get through a bad connection. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class RingSpeedTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val asked = CopyOnWriteArrayList<String>()
+    private val held = CopyOnWriteArrayList<Socket>()
+
+    @Volatile
+    private var ringsToDrop = 0
+
+    @Volatile
+    private var ring = "stopped"
+    private val server = site { socket ->
+        val from = socket.getInputStream().bufferedReader()
+        val path = from.readLine().split(" ")[1]
+        var length = 0
+        while (true) {
+            val line = from.readLine()
+            if (line.isEmpty()) break
+            if (line.startsWith("content-length", ignoreCase = true)) length = line.substringAfter(":").trim().toInt()
+        }
+        repeat(length) { from.read() }
+        asked += path
+        if (path == "/ring" && ringsToDrop-- > 0) return@site socket.close()
+        if (path == "/ring") ring = "sent"
+        if (path == "/stop") ring = "stopped"
+        val body = """{"partner":{"id":"p","name":"Sam","seen":1},"ring":{"id":"r","status":"$ring","took":48}}"""
+        socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body".toByteArray())
+        socket.close()
+    }
+    private val stuck = site { held += it }
+
+    private fun site(answer: (Socket) -> Unit) = ServerSocket(0).also { site ->
+        thread(isDaemon = true) {
+            while (true) {
+                val socket = try { site.accept() } catch (_: IOException) { return@thread }
+                runCatching { answer(socket) }
+            }
+        }
+    }
+
+    @Before
+    fun setUp() {
+        App.connected = true
+        // An endless animation would keep the test's main thread busy for good.
+        ValueAnimator::class.java.getMethod("setDurationScale", Float::class.java).invoke(null, 0f)
+        Server.url = "http://127.0.0.1:${server.localPort}"
+        Updater.url = "http://127.0.0.1:${stuck.localPort}"
+        shadowOf(context.packageManager).setCanRequestPackageInstalls(true)
+        context.getSharedPreferences("link", Context.MODE_PRIVATE).edit()
+            .putString("auth", "x").putString("partner", "Sam").putString("partner_id", "p").commit()
+    }
+
+    @After
+    fun tearDown() {
+        App.connected = false
+        held.forEach { it.close() }
+        server.close()
+        stuck.close()
+    }
+
+    private fun all(v: View): List<View> =
+        listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { all(v.getChildAt(it)) } else emptyList()
+
+    private fun waitFor(what: String, seconds: Int, check: () -> Boolean) {
+        val end = System.nanoTime() + seconds * 1_000_000_000L
+        while (!check()) {
+            assertTrue("Too slow: $what. Asked: $asked. Shown: ${shown()}", System.nanoTime() < end)
+            shadowOf(Looper.getMainLooper()).idleFor(20, TimeUnit.MILLISECONDS)
+            Thread.sleep(20)
+        }
+    }
+
+    private var app: MainActivity? = null
+    private fun shown() = app?.let { words(it) }
+    private fun open(): MainActivity = Robolectric.buildActivity(MainActivity::class.java).setup().get().also { app = it }
+    private fun disc(a: MainActivity) = all(a.window.decorView).filterIsInstance<RingDisc>().single()
+    private fun words(a: MainActivity) = all(a.window.decorView).filterIsInstance<TextView>().map { it.text.toString() }
+
+    @Test
+    fun aStuckUpdateCheckDoesNotHoldUpARing() {
+        val app = open()
+        waitFor("the update check to start", 5) { held.isNotEmpty() }
+        disc(app).performClick()
+        waitFor("the ring", 3) { "/ring" in asked }
+        waitFor("the answer", 3) { "Not ringing yet" in words(app) }
+        assertEquals("Cancel", disc(app).contentDescription)
+        ring = "ringing"
+        waitFor("the ringing to show", 5) { "Ringing now" in words(app) }
+        assertTrue("Sam's phone is making sound. It took 48 seconds to answer." in words(app))
+        assertEquals("Stop", disc(app).contentDescription)
+    }
+
+    @Test
+    fun triesAgainWhenTheConnectionDrops() {
+        // Android may repeat a dropped request itself, so drop more than one.
+        ringsToDrop = 4
+        val app = open()
+        disc(app).performClick()
+        waitFor("a note that it is trying again", 5) { "This phone's connection is bad. Still trying." in words(app) }
+        waitFor("the ring to get through", 12) { "Not ringing yet" in words(app) }
+    }
+
+    @Test
+    fun stopWorksWhileARingIsStillTrying() {
+        ringsToDrop = 1_000
+        val app = open()
+        disc(app).performClick()
+        waitFor("a second try", 8) { asked.count { it == "/ring" } >= 2 }
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+        disc(app).performClick()
+        assertEquals("Ring", disc(app).contentDescription)
+        waitFor("the stop", 8) { "/stop" in asked }
+        val rings = asked.count { it == "/ring" }
+        Thread.sleep(1_500)
+        assertEquals(rings, asked.count { it == "/ring" })
+    }
+}

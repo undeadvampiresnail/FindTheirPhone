@@ -5,6 +5,8 @@ import { push } from './fcm.js';
 
 const CODE_MS = 10 * 60_000;
 const RING_MS = 2 * 60_000;
+// A sleeping phone can miss a push, so the ring is sent again until it answers. Seconds after the ring.
+const AGAIN = [4, 9, 16, 25, 40, 60, 80, 100];
 const RINGS_PER_HOUR = 30;
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // No I, O, 0 or 1.
 
@@ -92,7 +94,26 @@ export class Link extends DurableObject {
   }
 
   async alarm() {
-    if (await this.ctx.storage.get('code')) await this.ctx.storage.deleteAll();
+    if (await this.ctx.storage.get('code')) return this.ctx.storage.deleteAll();
+    const ring = await this.ctx.storage.get('ring');
+    if (ring?.status !== 'sent') return;
+    const phones = (await this.ctx.storage.get('phones')) ?? [];
+    const from = phones.find((p) => p.id === ring.from);
+    const partner = phones.find((p) => p !== from);
+    if (!from || !partner) return;
+    await this.#callAgain(ring);
+    if ((await this.#ringPush(ring, from, partner)) === 'gone') await this.#set(ring.id, 'gone');
+  }
+
+  async #callAgain(ring) {
+    const next = AGAIN.map((s) => ring.at + s * 1000).find((t) => t > Date.now() + 1000);
+    if (next) await this.ctx.storage.setAlarm(next);
+  }
+
+  /** The same ring each time, so a phone that gets it twice rings once. */
+  #ringPush(ring, from, partner) {
+    const left = Math.max(1, Math.ceil((ring.at + RING_MS - Date.now()) / 1000));
+    return this.#push(partner, { type: 'ring', ring: ring.id, volume: String(ring.volume), name: from.name }, left);
   }
 
   async start(name, token) {
@@ -124,7 +145,7 @@ export class Link extends DurableObject {
     if (typeof body.push === 'string' && body.push && body.push.length <= 1000) me.push = body.push;
     await this.ctx.storage.put('phones', phones);
     let ring = await this.ctx.storage.get('ring');
-    if (ring && ring.at + RING_MS + 30_000 < Date.now() && ['sent', 'ringing'].includes(ring.status)) {
+    if (ring && (ring.rangAt ?? ring.at) + RING_MS + 30_000 < Date.now() && ['sent', 'ringing'].includes(ring.status)) {
       ring = { ...ring, status: ring.status === 'sent' ? 'unreachable' : 'ended' };
       await this.ctx.storage.put('ring', ring);
     }
@@ -138,8 +159,10 @@ export class Link extends DurableObject {
       await this.ctx.storage.put('recent', [...recent, Date.now()]);
       ring = { id: hex(random(8)), from: me.id, volume, at: Date.now(), status: 'sent' };
       await this.ctx.storage.put('ring', ring);
-      const sent = await this.#push(partner, { type: 'ring', ring: ring.id, volume: String(volume), name: me.name });
+      const sent = await this.#ringPush(ring, me, partner);
       if (sent !== 'sent') ring = await this.#set(ring.id, sent);
+      // The phone may have answered already, which the next look at the state shows.
+      else await this.#callAgain(ring);
     } else if (what === 'stop' && ring?.from === me.id && ['sent', 'ringing'].includes(ring.status)) {
       const id = ring.id;
       ring = await this.#set(id, 'stopped');
@@ -155,7 +178,7 @@ export class Link extends DurableObject {
     }
     return {
       partner: partner ? about(partner) : null,
-      ring: ring?.from === me.id ? { id: ring.id, status: ring.status } : null,
+      ring: ring?.from === me.id ? { id: ring.id, status: ring.status, ...(ring.rangAt && { took: Math.round((ring.rangAt - ring.at) / 1000) }) } : null,
     };
   }
 
@@ -164,13 +187,14 @@ export class Link extends DurableObject {
     const ring = await this.ctx.storage.get('ring');
     if (ring?.id !== id) return ring;
     const next = { ...ring, status };
+    if (status === 'ringing') next.rangAt ??= Date.now();
     await this.ctx.storage.put('ring', next);
     return next;
   }
 
-  async #push(phone, data) {
+  async #push(phone, data, seconds) {
     try {
-      return await push(this.env, phone.push, data);
+      return await push(this.env, phone.push, data, seconds);
     } catch (e) {
       console.error(e.message);
       return 'failed';

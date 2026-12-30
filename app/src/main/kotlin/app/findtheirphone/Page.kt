@@ -77,6 +77,13 @@ class Page(private val activity: Activity) {
 
     fun text(words: String, top: Int = 8, color: Int = R.color.muted) = label(words, 16f, color).also { add(it, top) }
 
+    /** One short line saying what is going on. It keeps its height while empty. */
+    fun status() = label("", 24f, font = R.font.rubik_semibold).also {
+        it.gravity = Gravity.CENTER
+        it.minLines = 1
+        add(it, 8)
+    }
+
     /** The row at the top of a screen: words on the left, one icon button beside them. */
     fun bar(words: String, icon: Int, about: String, iconFirst: Boolean, action: () -> Unit) {
         val button = ImageButton(activity).apply {

@@ -25,13 +25,22 @@ class App : Application() {
     }
 
     companion object {
-        /** False for a build made without a server: it can only ring its own phone. */
-        val connected = BuildConfig.SERVER_URL.isNotEmpty() && BuildConfig.FCM_APP_ID.isNotEmpty()
+        /** False for a build made without a server: it can only ring its own phone. Changed by tests. */
+        var connected = BuildConfig.SERVER_URL.isNotEmpty() && BuildConfig.FCM_APP_ID.isNotEmpty()
 
-        private val thread = Executors.newSingleThreadExecutor()
+        private val urgent = Executors.newSingleThreadExecutor()
+        private val background = Executors.newSingleThreadExecutor()
+        private val slow = Executors.newSingleThreadExecutor()
         private val main = Handler(Looper.getMainLooper())
 
-        fun background(work: () -> Unit) = thread.execute(work)
+        /** For what a person is waiting for. Nothing else goes here, so that a ring never has to queue. */
+        fun urgent(work: () -> Unit) = urgent.execute(work)
+
+        /** For short talks with the server that nobody is waiting for. */
+        fun background(work: () -> Unit) = background.execute(work)
+
+        /** For downloads and copying files. */
+        fun slow(work: () -> Unit) = slow.execute(work)
 
         fun onMain(work: () -> Unit) {
             main.post(work)

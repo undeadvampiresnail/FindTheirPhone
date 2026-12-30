@@ -2,6 +2,7 @@ package app.findtheirphone
 
 import android.content.Context
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -12,6 +13,8 @@ data class LinkState(
     val partnerSeen: Long,
     val ring: String?,
     val ringStatus: String?,
+    /** Seconds until the other phone started to ring. */
+    val ringTook: Int = 0,
 ) {
     companion object {
         val NONE = LinkState(null, null, 0, null, null)
@@ -52,10 +55,32 @@ object Server {
 
     fun ring(c: Context, volume: Int) = read(c, post(c, "ring", JSONObject().put("volume", volume)))
 
+    /**
+     * Rings, and keeps trying while the connection is bad, for at most [forMs].
+     * A phone that just woke up or changed networks often fails at first.
+     * Calls [again] before each new try, and gives up early once [cancelled].
+     */
+    fun ringPatiently(c: Context, volume: Int, forMs: Long = 40_000, cancelled: () -> Boolean, again: () -> Unit): LinkState =
+        patiently(forMs, cancelled, again) { ring(c, volume) }
+
+    private fun <T> patiently(forMs: Long, cancelled: () -> Boolean = { false }, again: () -> Unit = {}, work: () -> T): T {
+        val end = System.nanoTime() + forMs * 1_000_000
+        while (true) {
+            try {
+                return work()
+            } catch (e: IOException) {
+                if (cancelled() || System.nanoTime() > end) throw e
+                again()
+                Thread.sleep(1_000)
+                if (cancelled()) throw e
+            }
+        }
+    }
+
     fun stop(c: Context) = read(c, post(c, "stop", JSONObject()))
 
     fun report(c: Context, ring: String, status: String) {
-        post(c, "report", JSONObject().put("ring", ring).put("status", status))
+        patiently(20_000) { post(c, "report", JSONObject().put("ring", ring).put("status", status)) }
     }
 
     fun unlink(c: Context) {
@@ -85,6 +110,7 @@ object Server {
             partner?.getLong("seen") ?: 0,
             ring?.getString("id"),
             ring?.getString("status"),
+            ring?.optInt("took") ?: 0,
         )
         if (linked(c)) prefs(c).edit().putString("partner", state.partner).putString("partner_id", state.partnerId).putLong("seen", state.partnerSeen).apply()
         return state
@@ -95,7 +121,7 @@ object Server {
         if (auth && key == null) throw ServerProblem(401, "This phone is not linked.")
         val connection = URL("$url/$path").openConnection() as HttpURLConnection
         try {
-            connection.connectTimeout = 10_000
+            connection.connectTimeout = 4_000
             connection.readTimeout = 15_000
             connection.requestMethod = "POST"
             connection.doOutput = true
