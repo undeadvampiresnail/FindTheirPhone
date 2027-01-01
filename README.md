@@ -1,43 +1,47 @@
 # Find partner's phone
 
-An Android app for two people. One rings and the other's phone chimes at the volume you choose, even on silent. It asks before it rings, and a loud ring takes a long press, so a stray tap does nothing.
+Ring your partner's Android phone from yours, even when it's on silent. It's for when their phone is lost in the sofa, or when you need to get their attention.
 
-The two phones link with a one-time code; there are no accounts. A ring goes through a small server on Cloudflare Workers, which wakes the other phone with a Firebase push message.
+**[Download the app](https://github.com/undeadvampiresnail/FindTheirPhone/releases/latest/download/FindPartnersPhone.apk)** (Android 10 or newer, about 6 MB)
 
-| Path | What it does |
-| --- | --- |
-| `app/` | The Android app |
-| `MainActivity.kt` | The screens: linking, ringing and settings |
-| `Page.kt`, `RingDisc.kt` | The pieces the screens are built from, and the big Ring and Stop button |
-| `Server.kt`, `PushService.kt` | Talk to the server, and receive rings |
-| `RingService.kt`, `SoundOverride.kt` | Sound the alarm at the chosen volume for up to 2 minutes, then put the volume back |
-| `RingSound.kt` | The chime, or a sound file picked on that phone. A picked file stays on the phone |
-| `RingActivity.kt` | The Stop screen, also over the lock screen |
-| `Updater.kt` | Looks for a newer version when the app opens, and installs it |
-| `CheckIn.kt` | Tells the server once a day that this phone is still there |
-| `server/` | The server. `npm test` runs its tests; a push to `main` deploys it |
+![Four screens of the app: the Ring button, the question before a ring, the other phone ringing, and the long press for full volume](docs/screens.png)
 
-Things to keep:
+- **You choose the volume**, from a soft chime at 1% to full volume for a lost phone.
+- **No accidents.** The app asks before every ring, and a loud one takes a long press.
+- **You see what happens.** The screen shows whether the other phone is ringing yet.
+- **It stops by itself** after 2 minutes, or when someone taps Stop on either phone. Then the volume goes back to what it was.
+- **Your own sound.** Each phone can use the chime or a sound file of its own.
+- **No account, no ads, no location.** The phones link with a code that works once.
 
-- `targetSdk` stays at 34. From 35, Android no longer lets an app turn Do Not Disturb off.
-- Android holds any app's alarm for at least 5 seconds, so a ring from the other phone must start `RingService` directly, not set an alarm.
-- Android 17 silences background sound unless a foreground service is running. Keep `USE_EXACT_ALARM` and the alarm audio type, which avoid its stricter rule.
-- Every build people install is signed with the same key, or updates won't install over the old version. The key is kept out of this repo. Pass it with `SIGNING_KEY_FILE` and `SIGNING_KEY_PASSWORD`.
+## Install it
 
-Build: `gradle assembleRelease`. Tests: `gradle testDebugUnitTest`, and `gradle connectedDebugAndroidTest` with an emulator.
+Do this on both phones. Each needs Google Play services and an internet connection.
+
+1. Open the download link above in the phone's browser, then open the downloaded file.
+2. Android asks whether your browser may install apps. Allow it, go back, and tap **Install**.
+3. Google Play Protect may warn that it doesn't know the app, because it isn't in the Play Store. If it offers to scan the app, choose that.
+4. Open the app and turn on the settings it lists, so the phone can ring on silent and while it sleeps.
+
+Then link the phones: type your name on both, tap **Show a code** on one, and **Enter a code** on the other.
+
+On a Samsung, also open Android's Settings, search for "sleeping apps", and make sure this app isn't on that list.
+
+## If something doesn't work
+
+- **"App not installed" after Play Protect asks for a PIN or fingerprint.** We saw this on one Galaxy S9, where the PIN screen closed by itself. Try again and choose the scan instead of installing anyway. On that S9 it only installed with Play Protect's scanning paused. If you do that, download only from this page and turn scanning back on straight after.
+- **"Not ringing yet".** The other phone may be asleep, switched off or offline. The app keeps calling it for up to 2 minutes. Check that every setting on that phone's Settings page in the app is on.
+- **It's too quiet.** Raise the volume slider on the phone that rings the other one, or use the full-volume button.
 
 ## Updates
 
-A push to `main` that passes the tests becomes a new version: the workflow signs it and puts it in a GitHub release with `latest.json`. The first line of the commit message is the note people see. The app looks for a newer release each time it opens, checks the download and installs it. Put `[skip ci]` in the commit message to push without a new version.
+The app looks for a new version when you open it. From Android 12 it installs when you leave the app. Older phones ask you to confirm.
 
-## Setup
+## What it stores
 
-Two GitHub Actions secrets deploy the server: `CLOUDFLARE_API_TOKEN` (it may edit Workers Scripts and read Account Settings) and `FCM_SERVICE_ACCOUNT` (the whole JSON key file of a Firebase service account).
+The phones reach each other through a small server on Cloudflare and Google's Firebase push service. For each linked phone, the server keeps the name you typed, the address Google uses to reach the phone, when it was last online, and a scrambled copy of its key. It also keeps the last ring, and the times of recent rings to limit how many can be sent. It never gets your location, contacts or sound files.
 
-The app reads its server address and Firebase app details from the environment when it is built: `SERVER_URL`, `FCM_PROJECT_ID`, `FCM_APP_ID`, `FCM_API_KEY` and `FCM_SENDER_ID`. A build without them can only ring its own phone.
+**Unlink**, in the app's settings, deletes all of this from the server.
 
-Releases take them from the secret `GOOGLE_SERVICES` (the whole `google-services.json`) and the Actions variable `SERVER_URL`. They also need the secrets `SIGNING` (the key file in base64) and `SIGNING_PASSWORD`. Nothing is released until all of them are set.
+## For developers
 
-`ServerTest` checks the app against the real server code. Run `node test/local.js` in `server/`, then the unit tests with `TEST_SERVER_URL=http://127.0.0.1:8799`.
-
-The app's typeface is Rubik, under the SIL Open Font License in `licenses/`.
+See [DEVELOPING.md](DEVELOPING.md) for how it works and how to build it. Found a problem? [Open an issue](https://github.com/undeadvampiresnail/FindTheirPhone/issues).
